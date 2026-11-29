@@ -118,6 +118,12 @@ const newSession = () => run("session={role:'administrator',csrf:'fresh'};agentS
   const recheck=get('team-workspace-check').listeners.click(), recheckReq=take('/api/team/workspace');
   reply(recheckReq,200,{repository:'C:/fixture',base_sha:'fixture-sha'}); await recheck;
   get('team-workspace-ack').checked=true;
+  get('team-workspace-ref').value='origin/main'; get('team-workspace-ref').listeners.change();
+  assert.equal(run('teamWorkspace'),null); assert.equal(get('team-workspace-ack').checked,false);
+  const mainCheck=get('team-workspace-check').listeners.click(), mainReq=take('/api/team/workspace?ref=origin%2Fmain');
+  reply(mainReq,200,{repository:'C:/fixture',base_sha:'main-sha'}); await mainCheck;
+  assert(get('team-workspace-source').textContent.includes('origin/main'));
+  get('team-workspace-ack').checked=true;
   run("if (pending) pending.abort();pending=null;view='agents'"); requests.length=0;
   const staleStartPoll=run('refresh()'), staleStartReq=take('/api/agents');
   const nativeStart=get('team-start').listeners.click(), nativeReq=take('/api/team/start');
@@ -125,7 +131,8 @@ const newSession = () => run("session={role:'administrator',csrf:'fresh'};agentS
   const nativeBody=JSON.parse(nativeReq.opts.body);
   assert.deepEqual(nativeBody.workers[1],{kind:'opencode',model:''});
   assert.equal(nativeBody.workspace_ack,true);
-  assert.equal(nativeBody.workspace_base,'fixture-sha');
+  assert.equal(nativeBody.workspace_base,'main-sha');
+  assert.equal(nativeBody.workspace_ref,'origin/main');
   reply(nativeReq,200,{instance_id:'team-native',phase:'running',summary:'',assignments:[]});
   await nativeStart;
   assert(requests.some(r=>r.path==='/api/agents'));

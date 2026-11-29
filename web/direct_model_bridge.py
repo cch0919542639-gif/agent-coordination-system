@@ -116,9 +116,12 @@ def complete(key, model, messages, opener=None, privacy='zdr', provider='openrou
         raise ValueError('response too large')
     choice = json.loads(raw)['choices'][0]
     text = choice['message'].get('content')
-    if not isinstance(text, str) or not text.strip() or len(text) > 30000:
+    finish = choice.get('finish_reason')
+    if text is None and finish != 'stop':
+        text = ''
+    if not isinstance(text, str) or len(text) > 30000 or (finish == 'stop' and not text.strip()):
         raise ValueError('empty or oversized response')
-    return text, choice.get('finish_reason')
+    return text, finish
 
 
 def provider_404_reason(error, model):
@@ -251,10 +254,13 @@ def main():
                             answer, finish = complete(key, model, pending, privacy=privacy, provider=provider, base_url=base_url)
                         if finish == 'stop':
                             messages = pending + [{'role': 'assistant', 'content': answer}]
-                        send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {
-                            'update': {'sessionUpdate': 'agent_message_chunk',
-                                       'content': {'type': 'text', 'text': answer}}}})
-                        result = {'stopReason': 'end_turn' if finish == 'stop' else 'max_tokens'}
+                        if answer.strip():
+                            send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {
+                                'update': {'sessionUpdate': 'agent_message_chunk',
+                                           'content': {'type': 'text', 'text': answer}}}})
+                        reasons = {'stop': 'end_turn', 'length': 'max_tokens',
+                                   'content_filter': 'refusal', 'refusal': 'refusal'}
+                        result = {'stopReason': reasons.get(finish, 'unknown') if isinstance(finish, str) else 'unknown'}
                     else:
                         raise ValueError('unsupported request')
                     send({'jsonrpc': '2.0', 'id': ident, 'result': result})

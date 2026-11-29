@@ -37,6 +37,47 @@ def test_provider_request_requires_private_routing_and_has_no_tools():
     assert direct.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://elsewhere.invalid') is None
 
 
+@pytest.mark.parametrize(('finish', 'expected'), [
+    ('stop', 'end_turn'), ('length', 'max_tokens'),
+    ('content_filter', 'refusal'), ('refusal', 'refusal'),
+    ('tool_calls', 'unknown'), (None, 'unknown'), (['unexpected'], 'unknown'),
+])
+@pytest.mark.parametrize('content', ['synthetic answer', '', None, '  '])
+def test_bridge_maps_only_explicit_length_to_output_limit(monkeypatch, finish, expected, content):
+    import io
+    from types import SimpleNamespace
+
+    prompt = {'id': 1, 'method': 'session/prompt', 'params': {
+        'prompt': [{'type': 'text', 'text': 'synthetic request'}]}}
+    class Socket:
+        def __init__(self): self.sent = []
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def settimeout(self, timeout): pass
+        def sendall(self, value): self.sent.append(value)
+        def makefile(self, mode): return io.BytesIO(json.dumps(prompt).encode() + b'\n')
+    sock = Socket()
+    config = {'key': 'fixture-key', 'models': ['vendor/model'], 'privacy': 'zdr'}
+    monkeypatch.setattr(sys, 'argv', ['bridge', '1234', 'fixture-token'])
+    monkeypatch.setattr(sys, 'stdin', SimpleNamespace(
+        buffer=io.BytesIO(json.dumps(config).encode() + b'\n'), close=lambda: None))
+    monkeypatch.setattr(direct.socket, 'create_connection', lambda *args, **kwargs: sock)
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self, size):
+            return json.dumps({'choices': [{'message': {'content': content}, 'finish_reason': finish}]}).encode()
+    monkeypatch.setattr(direct.urllib.request, 'build_opener',
+                        lambda *args: SimpleNamespace(open=lambda *args, **kwargs: Response()))
+    assert direct.main() == 0
+    result = json.loads(sock.sent[-1])
+    if finish == 'stop' and not (content and content.strip()):
+        assert 'error' in result
+    else:
+        assert result['result']['stopReason'] == expected
+        assert len(sock.sent) == (3 if content and content.strip() else 2)
+
+
 def test_multi_provider_transport_and_validation():
     captured = []
     class Response:

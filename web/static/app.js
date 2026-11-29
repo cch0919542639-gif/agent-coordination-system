@@ -379,6 +379,7 @@ function renderTeam(team) {
   $('team-stop').disabled = session.role !== 'administrator' || teamBusy || !active || ['cleaning','stopping','cleanup_failed'].includes(team?.phase);
   $('team-workspace-ack').disabled = session.role !== 'administrator' || teamBusy || active;
   $('team-workspace-check').disabled = session.role !== 'administrator' || teamBusy || active;
+  $('team-workspace-ref').disabled = session.role !== 'administrator' || teamBusy || active;
   for (const row of teamRows) {
     const locked = session.role !== 'administrator' || teamBusy || active;
     const direct = !row.kind.value || row.kind.value === 'direct';
@@ -408,14 +409,19 @@ function renderTeam(team) {
   }
 }
 $('team-add').addEventListener('click', () => { if (!teamBusy && !$('team-add').disabled) addTeamWorker(); if (agentSnapshot) renderTeam(agentSnapshot.team); });
+$('team-workspace-ref').addEventListener('change', () => {
+  teamWorkspace = null; $('team-workspace-ack').checked = false;
+  $('team-workspace-source').textContent = '基底已變更；請重新確認來源專案及版本。';
+});
 $('team-workspace-check').addEventListener('click', async () => {
   if (!session || teamBusy || $('team-workspace-check').disabled) return;
   const current = session; teamBusy = true; teamWorkspace = null; $('team-workspace-ack').checked = false;
   pauseTeamRefresh(); renderTeam(agentSnapshot?.team);
   try {
-    const data = await api('/api/team/workspace');
+    const ref = $('team-workspace-ref').value || 'HEAD';
+    const data = await api(ref === 'HEAD' ? '/api/team/workspace' : '/api/team/workspace?ref=origin%2Fmain');
     if (current !== session) return;
-    teamWorkspace = data; $('team-workspace-source').textContent = `來源專案：${data.repository}；基底提交：${data.base_sha}`;
+    teamWorkspace = {...data, ref}; $('team-workspace-source').textContent = `來源專案：${data.repository}；基底：${ref}；提交：${data.base_sha}`;
   } catch (error) { if (current === session) $('team-workspace-source').textContent = error.message; }
   finally { if (current === session) { teamBusy = false; if (agentSnapshot) renderTeam(agentSnapshot.team); refresh(); } }
 });
@@ -446,7 +452,7 @@ $('team-start').addEventListener('click', async () => {
   pauseTeamRefresh();
   renderTeam(agentSnapshot?.team);
   try {
-    const payload = {task:$('team-task').value, workers}; if (native) { payload.workspace_ack = true; payload.workspace_base = teamWorkspace.base_sha; }
+    const payload = {task:$('team-task').value, workers}; if (native) { payload.workspace_ack = true; payload.workspace_base = teamWorkspace.base_sha; payload.workspace_ref = teamWorkspace.ref; }
     const result = await api('/api/team/start', payload);
     if (current !== session || requestGeneration !== teamActionGeneration) return;
     for (const row of submittedRows) row.key.value = '';

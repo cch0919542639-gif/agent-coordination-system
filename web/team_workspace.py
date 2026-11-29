@@ -8,19 +8,26 @@ from coordination_runtime.state_controller import StateError
 from coordination_runtime.workspace import git
 
 
-def base_revision(manager):
-    base = git(manager.repository, 'rev-parse', 'HEAD').decode('ascii').strip()
-    manager.pinned(base)
+def base_revision(manager, ref='HEAD'):
+    refs = {'HEAD': 'HEAD', 'origin/main': 'refs/remotes/origin/main'}
+    if ref not in refs:
+        raise StateError('Unsupported workspace base.')
+    base = git(manager.repository, 'rev-parse', '--verify', refs[ref] + '^{commit}').decode('ascii').strip()
     return base
+
+
+def validate_base(manager, base, ref='HEAD'):
+    if base_revision(manager, ref) != base:
+        raise StateError('Workspace base changed.')
 
 
 def repository_root(manager):
     return Path(os.fsdecode(git(manager.repository, 'rev-parse', '--show-toplevel').strip())).resolve()
 
 
-def provision(manager, base, run_id):
+def provision(manager, base, run_id, ref='HEAD'):
     """Create a new detached worktree; never adopt or delete existing work."""
-    manager.pinned(base)
+    validate_base(manager, base, ref)
     path = manager.path(run_id)
     if path.exists():
         raise StateError('Workspace already exists.')

@@ -413,13 +413,20 @@ class Handler(BaseHTTPRequestHandler):
         native_start = (route == '/api/team/start' and self.command == 'POST' and isinstance(body, dict)
                         and isinstance(body.get('workers'), list)
                         and any(isinstance(w, dict) and w.get('kind') in ('opencode', 'hermes') for w in body['workers']))
-        workspace_query = route == '/api/team/workspace' and self.command == 'GET' and not parsed.query
+        workspace_query = route == '/api/team/workspace' and self.command == 'GET'
         if native_start or workspace_query:
             with app.lock:
                 if app.closed: raise Refused(503)
                 _, user = self.session()
                 if ROLES[user['role']] < 2: raise Refused(403)
-            workspace_current = base_revision(app.p.workspace)
+            if workspace_query:
+                query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=1, strict_parsing=True) if parsed.query else {}
+                if query not in ({}, {'ref': ['origin/main']}): raise Refused()
+                workspace_ref = query.get('ref', ['HEAD'])[0]
+            else:
+                workspace_ref = body.get('workspace_ref', 'HEAD')
+                if workspace_ref not in ('HEAD', 'origin/main'): raise Refused()
+            workspace_current = base_revision(app.p.workspace) if workspace_ref == 'HEAD' else base_revision(app.p.workspace, workspace_ref)
             if workspace_query:
                 root = str(repository_root(app.p.workspace))
                 with app.lock:
@@ -468,7 +475,9 @@ class Handler(BaseHTTPRequestHandler):
                 if app.team_cleanup_failed or any(team.snapshot()['phase'] == 'cleanup_failed' for team in app.model_teams.values()):
                     return self.reply(503, {'error': '無法確認先前的模型程序已停止；請檢查並重新啟動主控台。'})
                 if isinstance(body, dict) and ('workspace_ack' in body or 'workspace_base' in body):
-                    shape(body, {'task', 'workers', 'workspace_ack', 'workspace_base'})
+                    keys = {'task', 'workers', 'workspace_ack', 'workspace_base'}
+                    if 'workspace_ref' in body: keys.add('workspace_ref')
+                    shape(body, keys)
                     if type(body['workspace_ack']) is not bool: raise Refused()
                 else: shape(body, {'task', 'workers'})
                 task, workers = body['task'], body['workers']
@@ -504,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
                 if native and len(task.strip()) > 3000: raise Refused()
                 if native and (not isinstance(body.get('workspace_base'), str) or body['workspace_base'] != workspace_current):
                     return self.reply(409, {'error': '專案版本已改變；請重新確認來源專案及版本。'})
-                team = ModelTeam(app.p.root, task.strip(), configs, workspace_manager=app.p.workspace, workspace_base=body['workspace_base']) if native else ModelTeam(app.p.root, task.strip(), configs)
+                team = ModelTeam(app.p.root, task.strip(), configs, workspace_manager=app.p.workspace, workspace_base=body['workspace_base'], workspace_ref=workspace_ref) if native else ModelTeam(app.p.root, task.strip(), configs)
                 app.model_teams[sid] = team
                 return self.reply(200, team.snapshot())
             if route == '/api/team/stop' and self.command == 'POST':
