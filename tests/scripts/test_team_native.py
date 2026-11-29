@@ -146,6 +146,74 @@ def test_native_start_requires_confirmed_current_source(console, monkeypatch):
     assert request(console, '/api/agents', session=admin)[1]['team'] is None
 
 
+def test_select_local_main_and_reject_moved_reference(console, monkeypatch):
+    monkeypatch.setattr('web.api.executable', lambda kind: 'fixture.exe')
+    admin, viewer = login(console, 'administrator'), login(console, 'viewer')
+    repo = console['p'].root
+    old = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo).decode().strip()
+    (repo / 'new-head-only.txt').write_text('new', encoding='utf8')
+    subprocess.run(['git', 'add', 'new-head-only.txt'], cwd=repo, check=True)
+    subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+                    'commit', '-m', 'new fixture head'], cwd=repo,
+                   check=True, stdout=subprocess.DEVNULL)
+    new = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo).decode().strip()
+    subprocess.run(['git', 'update-ref', 'refs/remotes/origin/main', old], cwd=repo, check=True)
+    code, source, _ = request(console, '/api/team/workspace?ref=origin%2Fmain', session=admin)
+    assert code == 200 and source['base_sha'] == old and old != new
+    manager = console['p'].workspace
+    path = team_workspace.provision(manager, old, 'selected-main-fixture', 'origin/main')
+    assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=path).decode().strip() == old
+    assert not (path / 'new-head-only.txt').exists()
+    direct = dict(provider='deepseek', base_url='', privacy='standard', model='plan', api_key='fixture-key')
+    payload = {'task': 'fixture', 'workers': [direct, {'kind': 'opencode', 'model': ''}],
+               'workspace_ack': True, 'workspace_base': old, 'workspace_ref': 'origin/main'}
+    assert request(console, '/api/team/workspace?ref=origin%2Fmain', session=viewer)[0] == 403
+    assert request(console, '/api/team/start', payload, viewer)[0] == 403
+    subprocess.run(['git', 'update-ref', 'refs/remotes/origin/main', new], cwd=repo, check=True)
+    assert request(console, '/api/team/start', payload, admin)[0] == 409
+    with pytest.raises(StateError): team_workspace.provision(manager, old, 'stale-main-fixture', 'origin/main')
+    assert request(console, '/api/team/workspace?ref=arbitrary', session=admin)[0] == 400
+
+
+def test_missing_local_main_is_refused_without_creating_workspace(console):
+    admin = login(console, 'administrator')
+    subprocess.run(['git', 'update-ref', '-d', 'refs/remotes/origin/main'], cwd=console['p'].root, check=True)
+    code, data, _ = request(console, '/api/team/workspace?ref=origin%2Fmain', session=admin)
+    assert code == 409 and data['error'] == 'Controller refused; refresh state and preview again.'
+    assert request(console, '/api/agents', session=admin)[1]['team'] is None
+    assert not console['p'].workspace.root.exists()
+
+
+def test_main_ref_move_after_start_check_refuses_before_native_agent(system, monkeypatch):
+    p, _, _ = system
+    old = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=p.root).decode().strip()
+    subprocess.run(['git', 'update-ref', 'refs/remotes/origin/main', old], cwd=p.root, check=True)
+    subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+                    'commit', '--allow-empty', '-m', 'new fixture head'], cwd=p.root,
+                   check=True, stdout=subprocess.DEVNULL)
+    new = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=p.root).decode().strip()
+    original_provision = model_team.provision
+    started = []
+    class FakeAgent:
+        def __init__(self, kind, cwd, direct_config=None): started.append(kind)
+        def close(self): pass
+    def moved_before_provision(manager, base, identifier, ref):
+        subprocess.run(['git', 'update-ref', 'refs/remotes/origin/main', new], cwd=p.root, check=True)
+        return original_provision(manager, base, identifier, ref)
+    monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
+    monkeypatch.setattr(model_team, 'provision', moved_before_provision)
+    configs = [dict(provider='fixture', base_url='', privacy='standard', models=['plan']),
+               dict(kind='opencode', provider='opencode', base_url='', privacy='', models=[''])]
+    team = model_team.ModelTeam(p.root, 'fixture', configs, workspace_manager=p.workspace,
+                                workspace_base=old, workspace_ref='origin/main')
+    deadline = time.monotonic() + 5
+    while team.snapshot()['phase'] not in ('failed', 'cleanup_failed') and time.monotonic() < deadline:
+        time.sleep(.05)
+    assert team.snapshot()['phase'] == 'failed'
+    assert started == ['direct']
+    assert not p.workspace.root.exists()
+
+
 def test_workspace_check_does_not_block_other_console_requests(console, monkeypatch):
     from web import api
     admin = login(console, 'administrator')
@@ -262,7 +330,7 @@ def test_stop_does_not_wait_for_workspace_creation_or_start_native_agent(system,
     class FakeAgent:
         def __init__(self, kind, cwd, direct_config=None): started.append(kind)
         def close(self): pass
-    def slow_provision(manager, base, identifier):
+    def slow_provision(manager, base, identifier, ref='HEAD'):
         entered.set()
         assert release.wait(10)
         return manager.path(identifier)

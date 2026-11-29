@@ -6,7 +6,7 @@ import threading
 import time
 
 from .agent_control import AgentSession, DIRECT_404_REASONS
-from .team_workspace import base_revision, changes, provision, run_id
+from .team_workspace import base_revision, changes, provision, run_id, validate_base
 
 
 def summary_failure(agent):
@@ -43,7 +43,7 @@ def summary_failure(agent):
 
 
 class ModelTeam:
-    def __init__(self, root, task, configs, workspace_manager=None, workspace_base=None):
+    def __init__(self, root, task, configs, workspace_manager=None, workspace_base=None, workspace_ref='HEAD'):
         self.lock = threading.RLock()
         self.cancelled = threading.Event()
         self.cleanup_lock = threading.Lock()
@@ -59,6 +59,7 @@ class ModelTeam:
         self.root = root
         self.workspace_manager = workspace_manager
         self.workspace_base = workspace_base
+        self.workspace_ref = workspace_ref
         self.base_sha = None
         self.task = task
         self.configs = configs
@@ -164,8 +165,8 @@ class ModelTeam:
         try:
             if any(c.get('kind', 'direct') != 'direct' for c in self.configs):
                 if self.workspace_manager is None: raise ValueError('工作區未設定。')
-                self.base_sha = self.workspace_base or base_revision(self.workspace_manager)
-                self.workspace_manager.pinned(self.base_sha)
+                self.base_sha = self.workspace_base or base_revision(self.workspace_manager, self.workspace_ref)
+                validate_base(self.workspace_manager, self.base_sha, self.workspace_ref)
             requested_models = [c['models'][0] for c in self.configs]
             for i, config in enumerate(self.configs):
                 kind = config.get('kind', 'direct')
@@ -175,7 +176,7 @@ class ModelTeam:
                         if self.cancelled.is_set(): return
                         self.assignments[i]['workspace'] = str(self.workspace_manager.path(identifier))
                         self.provisioning = True
-                    try: path = provision(self.workspace_manager, self.base_sha, identifier)
+                    try: path = provision(self.workspace_manager, self.base_sha, identifier, self.workspace_ref)
                     except Exception:
                         with self.lock:
                             self.assignments[i].update(phase='failed', error='無法建立或確認工作目錄；已建立的資料會保留。')
@@ -264,11 +265,19 @@ class ModelTeam:
             summary_ok = False
             if planner.snapshot()['phase'] == 'ready':
                 try:
-                    material = '\n'.join('模型 ' + str(i + 1) + '：' + ((row['result'][:4000] + (' [結果已截短，請查看完整結果]' if len(row['result']) > 4000 else '')) if row['phase'] == 'done' else '此子任務失敗') for i, row in enumerate(rows))
                     instruction = ('請區分工作者回報與你無法自行查證的事項，不要虛構已執行的工具或操作。' if any(row['kind'] != 'direct' for row in rows) else '不要宣稱工具或動作已執行。')
-                    self.send(planner, '請根據以下子任務結果彙整總任務，明確指出缺漏及不確定性。' + instruction + '\n總任務：' + self.task + '\n結果：\n' + material)
-                    summary = self.wait_ready(planner)['response']
+                    for attempt, limit in enumerate((4000, 1000)):
+                        material = '\n'.join('模型 ' + str(i + 1) + '：' + ((row['result'][:limit] + (' [結果已截短，請查看完整結果]' if len(row['result']) > limit else '')) if row['phase'] == 'done' else '此子任務失敗') for i, row in enumerate(rows))
+                        self.send(planner, '請根據以下子任務結果彙整總任務，明確指出缺漏及不確定性。請精簡回覆，最多 800 字；不要重複完整結果。' + instruction + '\n總任務：' + self.task + '\n結果：\n' + material)
+                        try:
+                            summary = self.wait_ready(planner)['response']
+                            break
+                        except ValueError:
+                            if attempt or self.cancelled.is_set() or planner.snapshot().get('error') != 'Agent 達到回覆長度上限，回覆可能不完整。':
+                                raise
                     if not summary or summary == '彙整失敗，請查看各模型的個別結果。': raise ValueError('invalid summary')
+                    if any(row['phase'] == 'done' and len(row['result']) > limit for row in rows):
+                        summary += '\n\n（部分工作者結果已截短後送交彙整；請查看完整結果。）'
                     with self.lock:
                         if self.cancelled.is_set(): return
                         self.summary = summary

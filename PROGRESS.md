@@ -1,3 +1,16 @@
+## Team base and summary candidate (2026-11-29)
+
+Explicit HEAD or local origin/main selection and SHA confirmation replace the
+implicit HEAD-only team base. Summary requests are concise with one length-only
+retry; provider finish reasons are classified accurately. Independent review
+found an empty-response diagnostic issue, fixed and re-reviewed; additional
+base authorization and ref-movement checks passed. Integrated regression:
+145 passed, 2 skipped. Live candidate UI selected local origin/main f252905;
+DeepSeek, Agnes and OpenCode completed and summary succeeded. Independently
+checked native workspace SHA and test-file bytes; original HEAD remains 77394cb.
+The live run did not exercise the retry, covered by synthetic tests. The old
+live finish reason is unknown; the previous length label alone is not proof.
+
 ## Team summary diagnostics independent review (2026-11-28)
 
 Independent backend and transport reviews found and re-reviewed fixes for

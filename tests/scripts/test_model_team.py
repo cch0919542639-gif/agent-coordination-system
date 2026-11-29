@@ -13,6 +13,46 @@ from web import model_team
 from web.agent_control import DIRECT_404_REASONS
 
 
+@pytest.mark.parametrize('retry_succeeds', [True, False])
+def test_summary_length_retry_is_bounded_and_preserves_full_results(console, monkeypatch, retry_succeeds):
+    prompts = []
+    class FakeAgent:
+        def __init__(self, agent, root, direct_config):
+            self.phase = 'ready'; self.error = None; self.response = ''
+        def snapshot(self): return dict(phase=self.phase, error=self.error, response=self.response)
+        def prompt(self, text):
+            self.error = None
+            if text.startswith('將以下總任務'):
+                self.response = '["first", "second"]'
+            elif text.startswith('請根據以下'):
+                prompts.append(text)
+                if len(prompts) == 1 or not retry_succeeds:
+                    self.error = 'Agent 達到回覆長度上限，回覆可能不完整。'
+                    self.response = ''
+                else:
+                    self.response = 'concise summary'
+            else:
+                self.response = 'x' * 1500
+        def close(self): self.phase = 'stopped'
+    monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
+    admin = login(console, 'administrator')
+    worker = dict(provider='deepseek', base_url='', privacy='standard', model='one', api_key='fixture-key')
+    assert request(console, '/api/team/start', {'task':'fixture', 'workers':[worker, worker]}, admin)[0] == 200
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        team = request(console, '/api/agents', session=admin)[1]['team']
+        if team['phase'] in ('done', 'failed'): break
+        time.sleep(.05)
+    assert len(prompts) == 2
+    assert all('最多 800 字' in prompt for prompt in prompts)
+    assert '結果已截短' in prompts[1]
+    assert [r['result'] for r in team['assignments']] == ['x' * 1500] * 2
+    if retry_succeeds:
+        assert team['phase'] == 'done' and '部分工作者結果已截短' in team['summary']
+    else:
+        assert team['phase'] == 'failed' and '長度上限' in team['error']
+
+
 @pytest.mark.parametrize(('error','expected'), [
     ('Agent 請求失敗（HTTP 429）。private-secret', 'HTTP 429'),
     ('Agent 請求失敗（HTTP 404）。private-secret', '隱私設定'),
