@@ -1,0 +1,34 @@
+# OpenCode workspace deviation: containment unverified
+
+During an authorized three-worker task, the console provisioned a worktree at
+f9b05b1, while OpenCode reported and wrote a test in a separate older 77394cb
+worktree. The assigned worktree remained unchanged and the team summary did not
+establish the discrepancy. No credential or private transcript was inspected.
+
+The current ACP bridge starts the native process and session in the assigned
+directory but cannot impose an OS boundary. The deployed UI only lists changes
+in the assigned tree. OpenCode documents worktree/session-move operations that
+do not always request permission; shell path checks are best effort. There is
+no evidence yet that the locally installed 2.2.0 emits a complete, timely ACP
+event for the observed operation. A limited event-warning candidate is under
+review; it cannot prove or enforce exclusive workspace access.
+
+## Strict isolation investigation (2026-12-01)
+
+Windows 11 Home does not provide Windows Sandbox on this machine. AppContainer
+is a possible OS boundary, but compatibility with OpenCode, its child processes,
+ACP transport and provider access is unproven. An attempted synthetic
+AppContainer profile/process/cleanup test was rejected before execution by
+automatic policy review with only "blocked by policy"; no temporary profile,
+directory or ACL changes were made. WSL Ubuntu started and basic user and mount
+namespaces were created, but a private tmpfs mount probe did not complete within
+10 seconds and the investigator stopped only that probe. Windows drives are
+visible by default, so WSL alone is not confinement. Existing WSL configuration
+was not changed. No real credentials or private transcripts were inspected.
+
+The isolated worker must use an independent copy rather than a Git linked
+worktree sharing its common Git directory. Acceptance requires both successful
+in-scope work and denied out-of-scope read/write/delete attempts, including
+child processes and link escapes, followed by real ACP and team verification.
+The existing warning-only candidate is not this boundary. Do not label or ship
+it as isolation; the strict fix and live verification remain outstanding.

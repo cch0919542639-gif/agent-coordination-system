@@ -76,10 +76,19 @@ def saved_key(app, session, provider, base_url):
 
 
 class Console:
-    def __init__(self, parallel, auth_file, handoff=None, read_only=False):
+    def __init__(self, parallel, auth_file, handoff=None, read_only=False, recovery_store=None):
         self.p = parallel
         self.read_only = read_only
         self.handoff = handoff
+        self.recovery_store = recovery_store
+        self.recovery_factory = None
+        self.recovery_console_lease = None
+        self.global_fence_factory = None
+        self.global_fence_store = None
+        self.global_fence_lease = None
+        self.dispatch_fence_error = ''
+        self.native_fences = {}
+        self.recovery_project = hashlib.sha256((parallel.project_id + '\0' + str(parallel.root)).encode()).hexdigest()
         path = Path(auth_file).absolute()
         if (path.resolve() != path or path.is_relative_to(parallel.root)
                 or path.is_relative_to(parallel.workspace.root)):
@@ -111,12 +120,97 @@ class Console:
         self.sessions = {}
         self.agent_sessions = {}
         self.model_teams = {}
+        self.resume_runs = {}
         self.team_cleanup_failed = False
         self.closed = False
         self.failures = deque(maxlen=5)
         # ponytail: four HTTP handlers share one bounded local-controller lock;
         # per-session locks only if measured operator throughput requires them.
         self.lock = threading.RLock()
+
+    def ensure_dispatch_safe(self):
+        """Fence this store across consoles, then refuse uncertain native cleanup."""
+        from .team_recovery_store import RecoveryError
+        self.dispatch_fence_error = '恢復紀錄不可用；請使用主控台設定精靈啟動，或檢查私人儲存狀態。'
+        try:
+            if self.global_fence_store is None:
+                if self.global_fence_factory is None: raise RuntimeError('global fence unavailable')
+                self.global_fence_store = self.global_fence_factory()
+                if self.global_fence_store is None: raise RuntimeError('global fence unavailable')
+            if self.global_fence_lease is None:
+                self.global_fence_lease = self.global_fence_store.acquire_console_lease()
+            if self.recovery_store is None:
+                if self.recovery_factory is None: raise RuntimeError('recovery unavailable')
+                self.recovery_store = self.recovery_factory(True)
+                if self.recovery_store is None: raise RuntimeError('recovery unavailable')
+            if self.recovery_console_lease is None:
+                self.recovery_console_lease = self.recovery_store.acquire_console_lease()
+            active = self.reconcile_native_fences()
+            self.global_fence_store.assert_no_uncertain_native(active)
+            self.recovery_store.assert_no_uncertain_native(active)
+        except RecoveryError as error:
+            if str(error) == 'native cleanup unconfirmed':
+                self.dispatch_fence_error = '先前原生工作是否已停止未確認；請保留紀錄並檢查程序，不會自動重派。'
+            elif str(error) == 'lease unavailable':
+                self.dispatch_fence_error = '另一主控台正在使用恢復紀錄；請先關閉該主控台。'
+            return False
+        except Exception:
+            return False
+        return True
+
+    def reconcile_native_fences(self):
+        """Retire only confirmed cleanup; exempt currently owned live workers."""
+        active = []
+        for marker, (kind, owned) in list(self.native_fences.items()):
+            with owned.lock:
+                if kind == 'team':
+                    done = owned.cleanup_finished and owned.phase != 'cleanup_failed'
+                    live = not owned.cleanup_finished and owned.phase in ('starting', 'planning', 'running', 'summarizing')
+                else:
+                    event = getattr(owned, 'cleanup_done', None)
+                    done = (owned.closed and event is not None and event.is_set()
+                            and owned.job is None and owned.cleanup_failed is False)
+                    live = not owned.closed and owned.phase in ('starting', 'ready', 'running') and not owned.cleanup_failed
+            if done:
+                self.recovery_store.finish_native_fence(marker)
+                self.global_fence_store.finish_native_fence(marker)
+                del self.native_fences[marker]
+            elif live:
+                active.append(marker)
+        return active
+
+    def begin_native_fence(self):
+        marker = secrets.token_hex(16)
+        try:
+            self.global_fence_store.begin_native_fence(marker)
+            self.recovery_store.begin_native_fence(marker)
+        except Exception:
+            # The caller has not invoked any native constructor yet. Clear an
+            # allocated marker only when its store can confirm the update.
+            try: self.recovery_store.finish_native_fence(marker)
+            except Exception: pass
+            try: self.global_fence_store.finish_native_fence(marker)
+            except Exception: pass
+            raise
+        return marker
+
+    def begin_successor_fence(self, sid, controller, index):
+        """Fence an owned successor after its exact durable intent is written."""
+        with self.lock:
+            if self.closed or self.resume_runs.get(sid) is not controller or controller.closed:
+                raise StateError('Recovery is unavailable.')
+            resume = controller.resume
+            active = self.reconcile_native_fences()
+            self.global_fence_store.assert_no_uncertain_native(active)
+            self.recovery_store.assert_no_uncertain_native(
+                active, (resume.owner, resume.project_key, resume.team, index))
+            return self.begin_native_fence()
+
+    def finish_successor_fence(self, marker):
+        """A caller may retire the marker only after confirmed process cleanup."""
+        with self.lock:
+            self.recovery_store.finish_native_fence(marker)
+            self.global_fence_store.finish_native_fence(marker)
 
     def login(self, body):
         if isinstance(body, dict) and set(body) == {'username', 'token', 'close_other_sessions'}:
@@ -155,8 +249,16 @@ class Console:
             if team:
                 team.close()
                 if team.snapshot()['phase'] == 'cleanup_failed': self.team_cleanup_failed = True
+            resumed = self.resume_runs.get(sid)
+            if resumed:
+                resumed.close()
+                state = resumed.snapshot()
+                if state['cleanup_failed']: self.team_cleanup_failed = True
+                if not state['active'] and not state['cleanup_failed']: self.resume_runs.pop(sid, None)
             for agent in self.agent_sessions.pop(sid, {}).values():
                 agent.close()
+            try: self.reconcile_native_fences()
+            except Exception: self.team_cleanup_failed = True
 
     def handoff_summary(self):
         if self.handoff is None:
@@ -298,6 +400,13 @@ class Server(ThreadingHTTPServer):
             self.app.closed = True
             for sid in set(self.app.sessions) | set(self.app.agent_sessions):
                 self.app.close_session(sid)
+            try:
+                if self.app.recovery_console_lease is not None: self.app.reconcile_native_fences()
+            except Exception: pass  # Unconfirmed entries remain durable and block restart.
+            lease, self.app.recovery_console_lease = self.app.recovery_console_lease, None
+            if lease: lease.close()
+            lease, self.app.global_fence_lease = self.app.global_fence_lease, None
+            if lease: lease.close()
         super().server_close()
 
 
@@ -455,6 +564,29 @@ class Handler(BaseHTTPRequestHandler):
                     thread = ''
                 return self.reply(200, dict(agents=inventory(), sessions={k: v.snapshot() for k, v in sessions.items()}, codex_thread=thread,
                                             team=app.model_teams[sid].snapshot() if sid in app.model_teams else None))
+            if route == '/api/team/history' and self.command == 'GET':
+                if ROLES[session['role']] < 2: raise Refused(403)
+                query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=1, strict_parsing=True) if parsed.query else {}
+                if query and (set(query) != {'team_id'} or len(query['team_id']) != 1 or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', query['team_id'][0])): raise Refused()
+                if app.recovery_store is None and app.recovery_factory:
+                    try: app.recovery_store = app.recovery_factory(False)
+                    except Exception: raise Refused(503) from None
+                    if app.recovery_store is None:
+                        if query: raise Refused(404)
+                        return self.reply(200, {'teams': [], 'truncated': False})
+                if app.recovery_store is None: raise Refused(503)
+                try:
+                    if not query:
+                        teams, truncated = app.recovery_store.list_page(session['username'], app.recovery_project)
+                        return self.reply(200, {'teams': teams, 'truncated': truncated})
+                    team_id = query['team_id'][0]
+                    if any(t.instance_id == team_id and t.snapshot()['phase'] not in ('done', 'failed', 'stopped', 'cleanup_failed') for t in app.model_teams.values()):
+                        raise Refused(409)
+                    record = app.recovery_store.load(session['username'], app.recovery_project, team_id)
+                    if record is None: raise Refused(404)
+                    return self.reply(200, record)
+                except Refused: raise
+                except Exception: raise Refused(503) from None
             if route in ('/api/keys/status', '/api/keys/save', '/api/keys/delete') and self.command == 'POST':
                 if ROLES[session['role']] < 2: raise Refused(403)
                 shape(body, {'provider', 'base_url', 'api_key'} if route.endswith('/save') else {'provider', 'base_url'})
@@ -472,6 +604,18 @@ class Handler(BaseHTTPRequestHandler):
                     raise Refused(503) from None
             if route == '/api/team/start' and self.command == 'POST':
                 if ROLES[session['role']] < 2: raise Refused(403)
+                if not app.ensure_dispatch_safe():
+                    return self.reply(503, {'error': app.dispatch_fence_error})
+                if any(run.snapshot()['cleanup_failed'] for run in app.resume_runs.values()): raise Refused(503)
+                if any(run.snapshot()['active'] for run in app.resume_runs.values()): raise Refused(409)
+                # An earlier check can race the last resume thread completing:
+                # re-read the durable fence after observing no active threads.
+                if not app.ensure_dispatch_safe(): return self.reply(503, {'error': app.dispatch_fence_error})
+                resumed = app.resume_runs.get(sid)
+                if resumed:
+                    state = resumed.snapshot()
+                    if state['active'] or state['cleanup_failed'] or not resumed.closed: raise Refused(409)
+                    app.resume_runs.pop(sid, None)
                 if app.team_cleanup_failed or any(team.snapshot()['phase'] == 'cleanup_failed' for team in app.model_teams.values()):
                     return self.reply(503, {'error': '無法確認先前的模型程序已停止；請檢查並重新啟動主控台。'})
                 if isinstance(body, dict) and ('workspace_ack' in body or 'workspace_base' in body):
@@ -481,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
                     if type(body['workspace_ack']) is not bool: raise Refused()
                 else: shape(body, {'task', 'workers'})
                 task, workers = body['task'], body['workers']
-                if not isinstance(task, str) or not 1 <= len(task.strip()) <= 8000 or not isinstance(workers, list) or not 2 <= len(workers) <= 4: raise Refused()
+                if not isinstance(task, str) or not 1 <= len(task.strip()) <= 8000 or not isinstance(workers, list) or not 2 <= len(workers) <= 6: raise Refused()
                 existing = app.model_teams.get(sid)
                 if existing and existing.snapshot()['phase'] not in ('done', 'failed', 'stopped'): raise Refused(409)
                 configs = []
@@ -513,15 +657,165 @@ class Handler(BaseHTTPRequestHandler):
                 if native and len(task.strip()) > 3000: raise Refused()
                 if native and (not isinstance(body.get('workspace_base'), str) or body['workspace_base'] != workspace_current):
                     return self.reply(409, {'error': '專案版本已改變；請重新確認來源專案及版本。'})
-                team = ModelTeam(app.p.root, task.strip(), configs, workspace_manager=app.p.workspace, workspace_base=body['workspace_base'], workspace_ref=workspace_ref) if native else ModelTeam(app.p.root, task.strip(), configs)
+                if app.recovery_store is None and app.recovery_factory:
+                    try: app.recovery_store = app.recovery_factory(True)
+                    except Exception: raise Refused(503) from None
+                recovery = dict(recovery_store=app.recovery_store, recovery_user=session['username'], recovery_project=app.recovery_project) if app.recovery_store else {}
+                try:
+                    marker = app.begin_native_fence() if native else None
+                    team = ModelTeam(app.p.root, task.strip(), configs, workspace_manager=app.p.workspace, workspace_base=body['workspace_base'], workspace_ref=workspace_ref, native_fence_marker=marker, **recovery) if native else ModelTeam(app.p.root, task.strip(), configs, **recovery)
+                    if marker: app.native_fences[marker] = ('team', team)
+                except Exception:
+                    return self.reply(503, {'error': '團隊啟動未確認；請保留恢復紀錄並檢查程序。'})
                 app.model_teams[sid] = team
                 return self.reply(200, team.snapshot())
+            if route == '/api/team/resume/claim' and self.command == 'GET':
+                if ROLES[session['role']] < 2: raise Refused(403)
+                query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=1, strict_parsing=True)
+                if set(query) != {'team_id'} or len(query['team_id']) != 1: raise Refused()
+                if app.recovery_store is None: raise Refused(503)
+                from .team_resume import ResumeSession, ResumeError
+                try: claim = ResumeSession.lookup(app.recovery_store, session['username'], app.recovery_project, query['team_id'][0])
+                except ResumeError: raise Refused(503) from None
+                return self.reply(200, {'claim':claim})
+            if route == '/api/team/resume' and self.command == 'GET':
+                if ROLES[session['role']] < 2: raise Refused(403)
+                resumed = app.resume_runs.get(sid)
+                if not resumed: raise Refused(404)
+                return self.reply(200, resumed.snapshot())
+            if route == '/api/team/resume' and self.command == 'POST':
+                if ROLES[session['role']] < 2: raise Refused(403)
+                if not app.ensure_dispatch_safe():
+                    return self.reply(503, {'error': app.dispatch_fence_error})
+                keys = {'team_id', 'request_id', 'workers', 'allow_unknown_direct'}
+                if isinstance(body, dict) and 'allow_native_handoff' in body:
+                    keys.add('allow_native_handoff')
+                    if type(body['allow_native_handoff']) is not bool: raise Refused()
+                if isinstance(body, dict) and 'allow_replan' in body:
+                    keys.add('allow_replan')
+                    if type(body['allow_replan']) is not bool: raise Refused()
+                shape(body, keys)
+                if app.team_cleanup_failed or any(team.snapshot()['phase'] == 'cleanup_failed' for team in app.model_teams.values()): raise Refused(503)
+                if any(run.snapshot()['cleanup_failed'] for run in app.resume_runs.values()): raise Refused(503)
+                if any(run.snapshot()['active'] for run in app.resume_runs.values()): raise Refused(409)
+                if not app.ensure_dispatch_safe(): return self.reply(503, {'error': app.dispatch_fence_error})
+                if app.recovery_store is None: raise Refused(503)
+                existing = app.model_teams.get(sid)
+                if existing and existing.snapshot()['phase'] not in ('done', 'failed', 'stopped'): raise Refused(409)
+                prior = app.resume_runs.get(sid)
+                if prior:
+                    state = prior.snapshot()
+                    if state['active'] or state['cleanup_failed'] or not prior.closed: raise Refused(409)
+                from .team_resume import ResumeSession, ResumeError
+                from .team_resume_runner import ResumeController, NativeResumeExecutor
+                try:
+                    args = (app.recovery_store, session['username'], app.recovery_project,
+                            body['team_id'], body['request_id'], body['workers'], body['allow_unknown_direct'])
+                    options = {}
+                    if body.get('allow_native_handoff'): options['allow_native_handoff'] = True
+                    if body.get('allow_replan'): options['allow_replan'] = True
+                    run = ResumeSession(*args, **options)
+                except ResumeError:
+                    return self.reply(409, {'error':'無法安全接續；請核對原任務、工作者、憑證及執行狀態。'})
+                controller = ResumeController(run, app.p.root, lambda row: saved_key(app, session, row['provider'], row['base_url']))
+                app.resume_runs[sid] = controller
+                if body.get('allow_native_handoff'):
+                    base_sha = run.snapshot()['source']['base_sha']
+                    controller.native_executor_factory = lambda index: NativeResumeExecutor(
+                        app.p.workspace, base_sha,
+                        lambda: app.begin_successor_fence(sid, controller, index),
+                        app.finish_successor_fence)
+                    def auto_handoff(index):
+                        from .team_native_handoff import DurableStoppedReceipt
+                        from .team_workspace import base_revision as handoff_base_revision
+                        source = run.snapshot()['source']
+                        worker = source['workers'][index]
+                        ref = next((name for name in ('HEAD', 'origin/main')
+                                    if handoff_base_revision(app.p.workspace, name) == source['base_sha']), None)
+                        if ref is None or not worker.get('workspace_id'): raise ValueError()
+                        agent = DurableStoppedReceipt(run, app.p.workspace, index, app.global_fence_store,
+                            lambda: not app.closed and app.resume_runs.get(sid) is controller
+                            and app.global_fence_lease is not None and app.recovery_console_lease is not None)
+                        agent.verify(app.p.workspace.path(worker['workspace_id']))
+                        return app.p.workspace, agent, ref
+                    controller.auto_handoff_factory = auto_handoff
+                try: controller.start()
+                except Exception:
+                    controller.close()
+                    return self.reply(503, {'error':'續跑啟動未確認；請檢查原紀錄及續跑狀態。'})
+                return self.reply(200, controller.snapshot())
+            if route == '/api/team/resume/handoff' and self.command == 'POST':
+                if ROLES[session['role']] < 2: raise Refused(403)
+                shape(body, {'team_id', 'request_id', 'worker'})
+                index = body['worker']
+                resumed = app.resume_runs.get(sid)
+                team = app.model_teams.get(sid)
+                if (type(index) is not int or index < 0 or not resumed
+                        or resumed.closed or body['team_id'] != resumed.resume.team
+                        or body['request_id'] != resumed.resume.request_id): raise Refused(409)
+                try:
+                    source = resumed.resume.snapshot()['source']
+                    if index >= len(source['workers']): raise ValueError()
+                    if team and team.instance_id == resumed.resume.team:
+                        with team.lock:
+                            if (not team.cleanup_finished or team.phase not in ('failed', 'stopped')
+                                    or team.recovery_user != session['username'] or team.recovery_project != app.recovery_project
+                                    or team.recovery_store is not app.recovery_store or team.workspace_manager is not app.p.workspace
+                                    or index >= len(team.agents) or index >= len(team.assignments)):
+                                raise ValueError()
+                            row, worker, agent = team.assignments[index], source['workers'][index], team.agents[index]
+                            if (row['kind'] not in ('opencode', 'hermes') or row['kind'] != worker['kind']
+                                    or not isinstance(agent, AgentSession) or agent.agent != row['kind'] or not worker['workspace_id']
+                                    or Path(row['workspace']) != team.workspace_manager.path(worker['workspace_id'])
+                                    or team.base_sha != source['base_sha']): raise ValueError()
+                            ref = team.workspace_ref
+                    else:
+                        from .team_native_handoff import DurableStoppedReceipt
+                        from .team_workspace import base_revision as handoff_base_revision
+                        worker = source['workers'][index]
+                        if not worker.get('workspace_id'): raise ValueError()
+                        ref = next((name for name in ('HEAD', 'origin/main')
+                                    if handoff_base_revision(app.p.workspace, name) == source['base_sha']), None)
+                        if ref is None: raise ValueError()
+                        agent = DurableStoppedReceipt(resumed.resume, app.p.workspace, index, app.global_fence_store,
+                            lambda: not app.closed and app.resume_runs.get(sid) is resumed
+                            and app.global_fence_lease is not None and app.recovery_console_lease is not None)
+                        agent.verify(app.p.workspace.path(worker['workspace_id']))
+                    resumed.prepare_native(index, app.p.workspace, agent, ref)
+                except Exception:
+                    return self.reply(409, {'error':'無法確認原工作者身分或停止狀態；交接未開始。'})
+                return self.reply(200, resumed.snapshot())
+            if route == '/api/team/resume/stop' and self.command == 'POST':
+                if ROLES[session['role']] < 2: raise Refused(403)
+                shape(body, {'team_id', 'request_id'})
+                resumed = app.resume_runs.get(sid)
+                if not resumed or body['team_id'] != resumed.resume.team or body['request_id'] != resumed.resume.request_id: raise Refused(409)
+                resumed.close()
+                if resumed.snapshot()['cleanup_failed']: app.team_cleanup_failed = True
+                return self.reply(200, resumed.snapshot())
             if route == '/api/team/stop' and self.command == 'POST':
                 if ROLES[session['role']] < 2: raise Refused(403)
                 shape(body, {'instance_id'})
                 team = app.model_teams.get(sid)
                 if not team or body['instance_id'] != team.instance_id: raise Refused(409)
                 team.close()
+                try: app.reconcile_native_fences()
+                except Exception: return self.reply(503, {'error': '已要求停止，但程序清理紀錄未確認；請保留紀錄檢查。'})
+                return self.reply(200, team.snapshot())
+            if route == '/api/team/update' and self.command == 'POST':
+                if ROLES[session['role']] < 2: raise Refused(403)
+                if not app.ensure_dispatch_safe():
+                    return self.reply(503, {'error': app.dispatch_fence_error})
+                shape(body, {'instance_id', 'update_id', 'text', 'worker'} if isinstance(body, dict) and 'worker' in body else {'instance_id', 'update_id', 'text'})
+                team = app.model_teams.get(sid)
+                if not team or body['instance_id'] != team.instance_id: raise Refused(409)
+                if not isinstance(body['update_id'], str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}|[0-9a-fA-F-]{36}', body['update_id']): raise Refused()
+                if not isinstance(body['text'], str) or not 1 <= len(body['text'].strip()) <= 2000: raise Refused()
+                try: team.update(body['update_id'], body['text'].strip(), body.get('worker'))
+                except ValueError: raise Refused(409)
+                except Exception: return self.reply(503, {'error': '無法保存恢復紀錄，更新未確認送出。'})
+                if team.snapshot().get('error') == '無法保存恢復紀錄；未繼續派工。':
+                    return self.reply(503, {'error': '無法保存恢復紀錄，更新未確認送出。'})
                 return self.reply(200, team.snapshot())
             if route == '/api/team/permission' and self.command == 'POST':
                 if ROLES[session['role']] < 2: raise Refused(403)
@@ -530,6 +824,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not team or body['instance_id'] != team.instance_id: raise Refused(409)
                 try: team.answer(body['index'], body['token'], body['choice'])
                 except (ValueError, StateError): raise Refused(409)
+                except Exception: return self.reply(503, {'error': '無法保存恢復紀錄，未確認權限操作。'})
                 return self.reply(200, team.snapshot())
             if route == '/api/agent/report' and self.command == 'POST':
                 if ROLES[session['role']] < 2: raise Refused(403)
@@ -560,6 +855,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {'status': 'queued'})
             if self.command == 'POST' and route in {'/api/agent/start', '/api/agent/model', '/api/agent/prompt', '/api/agent/permission', '/api/agent/stop'}:
                 if ROLES[session['role']] < 2: raise Refused(403)
+                if route in ('/api/agent/start', '/api/agent/prompt'):
+                    if any(run.snapshot()['active'] for run in app.resume_runs.values()): raise Refused(409)
+                    if not app.ensure_dispatch_safe():
+                        return self.reply(503, {'error': app.dispatch_fence_error})
                 keys = {'/api/agent/start': {'agent'}, '/api/agent/model': {'agent', 'model'},
                         '/api/agent/prompt': {'agent', 'text'}, '/api/agent/permission': {'agent', 'choice'},
                         '/api/agent/stop': {'agent'}}[route]
@@ -602,10 +901,15 @@ class Handler(BaseHTTPRequestHandler):
                     if name == 'direct' and direct_config is None and not (valid_key(os.environ.get('COORDINATION_OPENROUTER_API_KEY')) and model_ids()): raise Refused(409)
                     if agent: agent.close()
                     sessions = app.agent_sessions.setdefault(sid, {})
-                    if name == 'direct' and direct_config is not None:
-                        agent = AgentSession(name, app.p.root, direct_config=direct_config)
-                    else:
-                        agent = AgentSession(name, app.p.root)
+                    try:
+                        marker = app.begin_native_fence() if name != 'direct' else None
+                        if name == 'direct' and direct_config is not None:
+                            agent = AgentSession(name, app.p.root, direct_config=direct_config)
+                        else:
+                            agent = AgentSession(name, app.p.root)
+                        if marker: app.native_fences[marker] = ('agent', agent)
+                    except Exception:
+                        return self.reply(503, {'error': 'Agent 啟動未確認；請保留恢復紀錄並檢查程序。'})
                     sessions[name] = agent
                 elif not agent: raise Refused(409)
                 elif route == '/api/agent/stop':
@@ -615,6 +919,8 @@ class Handler(BaseHTTPRequestHandler):
                                     or body['base_url'] != agent.base_url): raise Refused(409)
                             agent.close()
                     else: agent.close()
+                    try: app.reconcile_native_fences()
+                    except Exception: return self.reply(503, {'error': '已要求停止，但程序清理紀錄未確認；請保留紀錄檢查。'})
                 elif route == '/api/agent/model':
                     if name == 'direct':
                         with agent.lock:

@@ -1,3 +1,14 @@
+## OpenCode workspace deviation investigation (2026-11-30)
+
+OpenCode worked in an older worktree despite an assigned f9b05b1 worktree;
+the installed console cannot prove the scope of external native operations.
+A limited, privacy-safe warning candidate recognizes certain synthetic ACP
+event forms and displays unverified scope. It is not an OS sandbox or a proven
+fix for the live deviation. Independent review found and rechecked race fixes.
+Regression after final implementation: 116 passed, 2 skipped. Candidate is not
+published; live formal-version verification and containment remain pending.
+Do not claim complete containment or live verification from synthetic tests.
+
 ## Team base and summary candidate (2026-11-29)
 
 Explicit HEAD or local origin/main selection and SHA confirmation replace the
@@ -330,3 +341,279 @@ An experimental owned adapter reached the initial handshake but protected
 session creation timed out; it was not enabled. The existing fail-closed check
 remains. See the incident; independent review, a working current-Hermes adapter,
 release and installed-console verification remain pending.
+
+## OpenCode workspace containment investigation (2026-12-01)
+
+The limited workspace-deviation warning candidate received an independent final
+review with no reproducible blocking issue in that limited scope (91 passed,
+2 skipped); it is not an OS sandbox. Windows Home lacks Windows Sandbox here.
+An AppContainer synthetic test was blocked before execution by automatic policy
+review. WSL basic namespaces worked, but the private mount probe timed out and
+default Windows drive access makes WSL alone insufficient. Strict containment,
+its independent review, and production three-agent validation remain open; see
+the workspace-deviation incident and delivery report for evidence and limits.
+
+## Team supervision priority (2026-12-01)
+
+The user prioritized reliable delegation, monitoring, updates and recovery for
+four to six agents. The first candidate raises the team limit to six, exposes
+safe planner failures and gives the summarizer safe worker error categories.
+Synthetic regression: 50 passed, 1 skipped, using an isolated pytest basetemp.
+This remains a one-shot workflow: supervisor-driven updates, reassignment and
+recovery are not implemented. Independent review, integration and live six-way
+verification remain pending. See team-supervision-first-step-01 delivery.
+
+## Team supervision candidate (2026-12-01)
+
+Added authenticated queued text-task updates and bounded reassignment of direct
+text tasks after selected transient HTTP failures, retaining partial results and
+disclosing cross-provider transmission. Independent review found and verified
+repairs for concurrency, length, visibility and cancellation issues; its final
+synthetic supervision run passed 8 tests. This remains a bounded rules-based
+coordinator: updates wait for initial work, native work is not automatically
+reassigned, restart recovery and live provider verification remain open. Final
+related regression passed 58 with 1 skip; an additional native/auth no-retry
+test passed separately. See team-supervision-02 review and delivery; nothing is
+merged or installed.
+
+## Live supervision increment (2026-12-01)
+
+Queued text updates can be assigned to completed idle workers while other team
+work continues. A separate update thread and worker reservations permit
+transient-failure reassignment while update planning waits. Independent review
+reproduced and verified fixes for two reservation/scheduling races; its two
+concurrency tests passed. Related regression passed 62 tests with one opt-in
+real OpenCode probe skipped. Native work reassignment, applying a change to an
+already-running native prompt, durable interrupted-run recovery and live console
+validation remain incomplete. See team-supervision-recovery-gap incident and
+team-supervision-03 review. Changes are uncommitted and not installed.
+
+## Native updates and encrypted history candidate (2026-12-02)
+
+The candidate can request cancellation of a running native turn and continue an
+explicitly targeted update only after a confirmed cancellation or natural end;
+the bridge rejects permission requests while cancellation is pending. It also
+stores encrypted owner/project-bound history and marks unconfirmed work unknown.
+Independent synthetic review reported 39 passed; related regression reported
+219 passed and 2 skipped. Review verified fixes for several
+race, cleanup, and privacy-boundary failures. The worktree handoff currently
+refuses all transfer after a source-path race was reproduced. Restarted work
+cannot be resumed, real OpenCode/provider calls and a crash were not verified,
+and the candidate has not been merged, released or installed. History retains
+only a discoverable latest 100, and runs cap non-cleanup operations at 104.
+See the team-supervision candidate review and recovery-gap incident.
+
+## Direct recovery and native handoff research (2026-12-02)
+
+Candidate direct-only resume now includes a non-inheritable OS lease, durable
+claim/attempt receipts, saved-key execution, and console controls; unfinished
+native work remains blocked and legacy runs without leases are refused. A
+separate native handoff prototype handles only restricted new untracked files
+and is not integrated. An independent reviewer turn was rejected by automatic
+policy review as possible cybersecurity risk, so the requested independent
+security review and actual three-way console validation remain incomplete. See
+the recovery-gap incident and team-supervision-resume candidate delivery. Related
+non-handoff regression: 232 passed, 2 skipped; later focused tests: 7 passed.
+No changes have been released or installed.
+
+The next candidate iteration adds a separately journaled summary after the
+selected direct attempts have receipts, while retaining unresolved native and
+update work as explicit gaps. Reattachment dispatches only pending attempts;
+an independent functional review reported 7 synthetic tests passing. This is
+not the previously blocked security review or a live provider verification.
+The subsequent related non-handoff regression reported 243 passed, 2 skipped.
+
+## Tracked handoff and mixed-status summary (2026-12-03)
+
+The unintegrated native handoff research candidate now supports tracked edits,
+deletions and additions to a fresh worktree in limited ordinary cases, including
+explicit CRLF checkout and the machine's core.autocrlf=true setting. The source
+and any failed target are retained. An independent ordinary-function review
+reported 6 synthetic tests passing; the
+previously blocked security review remains incomplete. A separate independent
+test set (3 passed) verified summary-only recovery when every direct worker is
+complete while native work remains blocked. Real mixed-team recovery and actual
+three-party provider/console validation remain unverified; nothing is installed.
+The related non-handoff regression reported 246 passed and 2 skipped; a later
+focused UI and summary-only check reported 4 passed.
+
+## Native handoff core and environment reduction (2026-12-03)
+
+The resume core records native handoff intent and receipt when supplied with a
+confirmed-stopped original owned session; native-only claim mode survives
+reattachment. No production caller is wired and no replacement native agent is
+launched; cross-process unknown work remains blocked. The bridge now filters
+common sensitive environment variable names for native subprocesses, with an
+explicit provider-authentication impact and no same-account isolation claim.
+Independent ordinary-function checks covered nested paths and claim reattachment;
+related synthetic regression reported 92 passed. Prior security-review rejection,
+real-provider validation and full mixed-team recovery remain open. See the native
+handoff core candidate delivery. Nothing was installed or published.
+## Native handoff console candidate (2026-12-03)
+
+The candidate API and UI can prepare a native worker handoff against the
+original owned session and team; the server chooses the source rather than
+accepting a client path. An independent functional review passed 9 synthetic
+checks and identified a misleading summary status, now corrected with a UI
+regression and rechecked. Broader regression: 101 passed, 1 skipped; the final
+wording also passed its focused UI regression. Preparation does not start the replacement or complete mixed-team
+recovery. Same-account native agents can still access saved credentials;
+environment filtering is not credential isolation. Do not use real provider
+keys for a native team validation on this candidate until isolation is
+implemented and verified. No installation, merge, release, or live three-way
+validation was performed. See the native handoff candidate delivery report.
+
+## Native successor candidate and isolation investigation (2026-12-03)
+
+Durable native successor intents and receipts now have synthetic executor
+coverage, mixed direct/native summary coordination, and cleanup failure fencing
+within the running process. A reviewed cleaned-error state retains an unknown
+result without automatically resending it. No real isolated executor exists;
+the console supplies none. Cross-restart global fencing and unfinished update
+recovery are still missing. Separate Windows user isolation with an independent
+Git copy is a potential design, not yet implemented or verified. Functional
+review: 37 synthetic tests passed; broad regression before the final error fix:
+111 passed, 1 skipped; final focused regression: 41 passed. No real three-way
+validation, install, merge, or release. See native successor delivery report.
+
+## Recovery fence and queued updates candidate (2026-12-04)
+
+Newer consoles on the same Windows user share a private native-cleanup fence
+across state directories. General native teams and manually launched agents
+record an intent before launch; confirmed cleanup records completion. Older
+consoles and external processes are not covered, and previously unknown records
+from other stores are not imported. There is no verified manual unblock flow.
+The production native successor factory remains disabled. Provably unsent,
+untargeted text updates can be resumed in order with durable intents and
+receipts; unknown and native-targeted updates remain for inspection. The
+independent functional review reported 48 passing synthetic tests; broader
+regression reported 203 passed and one skipped. See the 2026-12-04 recovery
+review. This is an unmerged candidate. An isolated candidate console was
+started for the user's requested three-way validation; login and live provider
+calls have not yet occurred.
+
+## Candidate three-way live validation (2026-12-04)
+
+The user logged in to the candidate console and supplied saved provider keys.
+DeepSeek, Agnes AI and OpenCode received the three intended subtasks. On the
+first run Agnes and OpenCode responded, but DeepSeek's worker response hit its
+length limit and was marked failed; the summary correctly reported an
+incomplete task. The reported native test file was independently read and its
+Git worktree status and base commit were checked.
+
+A second, concise task produced responses from all three workers and a summary
+that disclosed missing independent verification and alignment. The second
+native test file contained the requested synthetic marker, was untracked, and
+the worktree HEAD matched f9b05b1e8c8909fbe148f75fba311800173805ce. This
+validates the observed delegation and file in the assigned worktree, not OS
+confinement, interrupted recovery, or real resumed task updates. The candidate
+remains unmerged and is not the installed production console.
+
+## Pre-plan update recovery fix (2026-12-04)
+
+A live candidate test stopped a mixed team while its planner request was
+unconfirmed; an unsent general text update was preserved as paused but its
+recovery was refused because no worker had a subtask yet. The candidate now
+allows a narrow native-mode, empty-worker claim for the first eligible paused
+text update when no worker has a subtask. It does not resend the unknown plan,
+complete blocked workers, or start a native successor; its permanent empty
+selection is disclosed in the UI. Independent functional review reported
+46 synthetic checks passed, and integrated regression passed 63. A second live
+attempt reached the planner output limit before assigning work, also leaving a
+paused update. The candidate console has been restarted for live revalidation;
+the user must log in again. No recovery result has yet been claimed.
+
+Live revalidation after restart: the original synthetic mixed-team record was
+selected in the candidate console with native work retained for review and an
+empty worker selection. The previously paused text update was dispatched to
+DeepSeek and returned a text response; the update receipt changed to
+`responded`, the three original workers remained blocked, and summary remained
+pending. After closing and reattaching the same claim, the response and receipt
+were unchanged and no new pending update was shown. The recovery session was
+then closed with cleanup confirmed. This verifies the observed update-only
+path, not native successor execution or full mixed-team recovery; provider-side
+request accounting was not inspected. The candidate remains unmerged.
+
+## Native successor and replanning candidate (2026-12-04)
+
+The candidate now journals explicitly acknowledged replanning and starts a
+native successor against a prepared worktree using owned process cleanup and
+local/shared fences. Native attempts are serialized and unknown outcomes do not
+replay. For new versioned source records, cross-restart handoff is limited to a
+native worker with no sent prompt, strictly ordered complete source receipts,
+matching local/shared fence receipts, retained lease and verified worktree
+identity. Older or uncertain sources stay blocked. Independent functional
+review found and rechecked six issues; an earlier broad synthetic run reported
+96 passed, and a later focused run 60 passed. See the native successor recovery
+review for scope. The candidate console has been restarted for live validation;
+the real successor and cross-restart workflow are not yet verified. This is not
+OS or key isolation, and the candidate is not released or merged.
+
+Live cross-restart validation (2026-12-05): a new synthetic three-worker run
+was stopped during planning, after the OpenCode workspace, spawn and cleanup
+receipts were recorded and before any native prompt. After restarting the
+candidate console, the user logged in and the same record was explicitly
+replanned. DeepSeek and Agnes returned their text assignments; the operator
+prepared the native handoff in the UI, and OpenCode ran in the fresh target
+`team-26bb0090fb9a313f8c6ca834-2`. All three attempts and the summary returned
+responses; cleanup was confirmed and the recovery session was closed. An
+independent local check found the target at base
+`f9b05b1e8c8909fbe148f75fba311800173805ce`, with only the untracked test file
+`resume-native-live.txt`; its bytes equal `RECOVERY-NATIVE-LIVE-20261205` plus
+one LF. The summary correctly qualified its conclusions as worker reports.
+The UI still reports `requires_review`, and preparing the native handoff requires
+an explicit operator action. This validates the narrow unsent-native scenario,
+not automatic recovery of unknown native work or operating-system isolation.
+An earlier stopped test had unknown worker prompts and was retained without
+replay. No merge or release was performed.
+
+## Automatic native handoff candidate (2026-12-05)
+
+After acknowledged replanning, eligible unsent native workers are handed off
+and dispatched serially using the existing durable stop proof and fences.
+Reattachment resumes prepared or unattempted workers; unknown native outcomes
+block further automatic dispatch. The UI distinguishes active processing,
+unknown outcomes, unfinished work and received summaries. Independent review
+found two reattachment and manual scheduling races; both were fixed and the
+reviewer reported 16 synthetic checks passing. The integrated regression passed
+51 tests; a subsequent focused UI/queue run passed 3. The initial test run was
+blocked by access to the default pytest temporary directory; fresh dedicated
+temporary directories worked. The prior manual cross-restart live run does not
+validate this new automatic path. No merge, release, or OS isolation is claimed.
+
+Live validation of the automatic path (2026-12-05): the candidate console stopped
+a new synthetic DeepSeek/Agnes/OpenCode team during planning, with an unsent
+native task and complete stop receipts. In the same console session, explicitly
+acknowledged replanning and native recovery started; without pressing the manual
+handoff button, the console prepared a fresh worktree and launched OpenCode.
+Both direct workers and the native successor returned, the summary returned,
+and the recovery session closed with cleanup confirmed. An independent local
+check verified target `team-8d1ea1a46177e0842829ab9d-2` has base
+`f9b05b1e8c8909fbe148f75fba311800173805ce`, only the untracked file
+`auto-handoff-live.txt`, and exact bytes `AUTO-HANDOFF-20261205`. The summary
+correctly distinguished worker claims from its own verification. Agnes suggested
+example handoff fields which this test did not establish as an actual schema;
+the summary called their values missing. This run did not restart the console
+between stop and automatic recovery; cross-restart was previously verified using
+the manual handoff path. The candidate remains unmerged and unreleased.
+
+Cross-restart automatic validation (2026-12-05): a fresh synthetic mixed team
+was stopped during planning with no native prompt and complete native stop
+receipts; the candidate console was then restarted. After the user's login,
+explicit replanning and native recovery automatically prepared and launched the
+OpenCode successor without the manual handoff control. DeepSeek, Agnes and
+OpenCode all responded, followed by a summary that distinguished reports from
+independent verification. Recovery closed with cleanup confirmed. A separate
+local check verified target `team-fd54f845f29976a589fab4fc-2` at base
+`f9b05b1e8c8909fbe148f75fba311800173805ce`, only the untracked test file
+`restart-auto-test.txt`, with exact bytes `RESTART-AUTO-20261205`. This proves
+the observed unsent-native path, not recovery of unknown native effects or OS
+isolation. The candidate and other pre-existing changes remain uncommitted;
+no merge or release was performed.
+
+Release preparation: the 381-test candidate regression reported 378 passed,
+2 skipped and one failure in an adversarial test's outdated `_child` wrapper
+signature. The wrapper was updated to forward the existing `edit` argument;
+no production logic was changed. The related handoff, tracked-file and durable
+stop-evidence regression then passed 32 tests. The earlier failed result is
+retained here and is not represented as a clean full-suite pass.

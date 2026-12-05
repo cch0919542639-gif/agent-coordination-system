@@ -1,16 +1,19 @@
 """Explicit local console initialization and foreground serving (Python 3.12+)."""
 import argparse
 import ctypes
+from contextlib import closing
 import hashlib
 import json
 import os
 import re
 from pathlib import Path
 import secrets
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from coordination_runtime.parallel_runtime import ParallelController
@@ -19,6 +22,8 @@ from coordination_runtime.workspace import path_digest
 from web.api import Console, Server, ROLES, TOKEN, handoff_service
 
 FILES = {'config.json', 'auth.json', 'runtime.db', 'login.txt'}
+RECOVERY_DIR = 'team-recovery'
+GLOBAL_FENCE_DIR = 'CoordinationConsole-NativeFence-v1'
 
 
 def current_sid():
@@ -113,6 +118,59 @@ def private_directory(path):
     require_private(path)
 
 
+def local_app_data():
+    """Use the Windows-known account directory, independent of state_dir."""
+    if os.name != 'nt': raise StateError('Windows user fence unavailable.')
+    folder = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID('f1b32785-6fba-4fcf-9d55-7b8e7f157091').bytes_le)
+    result = ctypes.c_wchar_p()
+    shell = ctypes.WinDLL('shell32', use_last_error=True)
+    shell.SHGetKnownFolderPath.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_wchar_p)]
+    shell.SHGetKnownFolderPath.restype = ctypes.c_long
+    if shell.SHGetKnownFolderPath(ctypes.byref(folder), 0, None, ctypes.byref(result)) != 0 or not result.value:
+        raise StateError('Windows user fence unavailable.')
+    try: path = Path(result.value)
+    finally:
+        free = ctypes.WinDLL('ole32').CoTaskMemFree
+        free.argtypes = [ctypes.c_void_p]; free(ctypes.cast(result, ctypes.c_void_p))
+    if not path.is_absolute() or not path.is_dir() or path.resolve() != path:
+        raise StateError('Windows user fence unavailable.')
+    return path
+
+
+def global_fence_store():
+    """Private metadata only; never changes ACLs of a pre-existing directory."""
+    root = local_app_data() / GLOBAL_FENCE_DIR
+    try:
+        created = False
+        try:
+            root.mkdir()
+            created = True
+        except FileExistsError: pass
+        if root.is_symlink() or not root.is_dir() or root.resolve() != root:
+            raise StateError('Global fence directory unavailable.')
+        if created:
+            private_directory(root)
+            if any(root.iterdir()): raise StateError('Global fence directory unavailable.')
+        else:
+            require_private(root)
+            database = root / 'team-recovery.sqlite3'
+            if (database.is_symlink() or not database.is_file() or database.resolve() != database
+                    or database.stat().st_nlink != 1):
+                raise StateError('Global fence store is missing; preserve it for inspection.')
+            require_private(database, inherited=True)
+            # This directory has no legacy format. Never silently recreate a
+            # missing journal in an existing metadata database.
+            with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as db:
+                table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='console_native_fences'").fetchone()
+                columns = {row[1] for row in db.execute('PRAGMA table_info(console_native_fences)')}
+                if not table or columns != {'marker', 'state'}:
+                    raise StateError('Global fence journal is missing; preserve it for inspection.')
+        from web.team_recovery_store import TeamRecoveryStore
+        return TeamRecoveryStore(root, require_private)
+    except Exception:
+        raise StateError('Global native fence unavailable; preserve its directory.') from None
+
+
 def write_new(path, value):
     raw = (json.dumps(value, sort_keys=True) + '\n').encode() if isinstance(value, dict) else value.encode()
     with path.open('xb') as stream:
@@ -131,7 +189,7 @@ def read_json(path):
 
 def load(state_dir, expected=None):
     root = canonical(state_dir)
-    if not root.is_dir() or {p.name for p in root.iterdir()} != FILES:
+    if not root.is_dir() or {p.name for p in root.iterdir()} not in (FILES, FILES | {RECOVERY_DIR}):
         raise StateError('Incomplete initialization; preserve it and choose a new private state directory.')
     require_private(root)
     for name in FILES:
@@ -139,6 +197,11 @@ def load(state_dir, expected=None):
         if path != path.resolve() or not path.is_file():
             raise StateError('Private state file alias refused.')
         require_private(path, inherited=True)
+    recovery = root / RECOVERY_DIR
+    if recovery.exists() or recovery.is_symlink():
+        if recovery != recovery.resolve() or not recovery.is_dir():
+            raise StateError('Private recovery directory alias refused.')
+        require_private(recovery)
     config = read_json(root / 'config.json')
     if not isinstance(config, dict) or set(config) != {'schema_version', 'repo', 'workspaces', 'project_id', 'state_dir', 'username', 'role'}:
         raise StateError('Configuration shape invalid.')
@@ -204,6 +267,25 @@ def serve(state_dir, port=8766, duration=0, handoff_config=None, read_only=False
         raise StateError('Port must be1024..65535; duration0 for manual stop or10..1800 seconds.')
     app = load(state_dir)
     app.read_only = read_only
+    if not read_only:
+        app.global_fence_factory = global_fence_store
+        def recovery_factory(create):
+            recovery = Path(state_dir) / RECOVERY_DIR
+            new_directory = False
+            if not recovery.exists():
+                if not create: return None
+                recovery.mkdir()
+                private_directory(recovery)
+                new_directory = True
+            if recovery != recovery.resolve() or not recovery.is_dir():
+                raise StateError('Private recovery directory alias refused.')
+            require_private(recovery)
+            if not new_directory and not (recovery / 'team-recovery.sqlite3').is_file():
+                raise StateError('Existing private recovery store is missing; preserve directory for inspection.')
+            from web.team_recovery_store import TeamRecoveryStore, RecoveryError
+            try: return TeamRecoveryStore(recovery, require_private)
+            except RecoveryError: raise StateError('Private recovery store unavailable.') from None
+        app.recovery_factory = recovery_factory
     if monitor_health_file is not None:
         if not read_only or duration != 0:
             raise StateError('Monitor health requires indefinite read-only mode.')

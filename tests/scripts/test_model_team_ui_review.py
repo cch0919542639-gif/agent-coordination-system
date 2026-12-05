@@ -31,7 +31,8 @@ const nodes = new Map(), get = id => { if (!nodes.has(id)) nodes.set(id,new E())
 const requests = [];
 const take = path => { const i=requests.findIndex(r=>r.path===path); assert(i>=0, path); return requests.splice(i,1)[0]; };
 const posts = () => requests.filter(r=>r.opts?.method==='POST').length;
-const ctx = {AbortController,Date,Set,Number,JSON,Error,
+let uuidCounter=0;
+const ctx = {AbortController,Date,Set,Number,JSON,Error,crypto:{randomUUID:()=>`00000000-0000-4000-8000-${String(++uuidCounter).padStart(12,'0')}`},
   document:{hidden:false,getElementById:get,createElement:()=>new E(),querySelectorAll:()=>[],addEventListener(){}},
   clearTimeout(){},setTimeout(){return 1},fetch(path,opts){return new Promise(resolve=>requests.push({path,opts,resolve}));}};
 const run = s => vm.runInContext(s,ctx);
@@ -46,6 +47,11 @@ const newSession = () => run("session={role:'administrator',csrf:'fresh'};agentS
   assert.equal(run('teamRows.length'),2); get('team-add').listeners.click();
   assert.equal(run('teamRows.length'),3); run("teamRows[2].key.value='fixture-third'");
   get('team-remove').listeners.click(); assert.equal(run('teamRows.length'),2);
+  for (let i=0;i<4;i++) get('team-add').listeners.click();
+  assert.equal(run('teamRows.length'),6); assert(get('team-add').disabled);
+  get('team-add').listeners.click(); assert.equal(run('teamRows.length'),6);
+  for (let i=0;i<4;i++) get('team-remove').listeners.click();
+  assert.equal(run('teamRows.length'),2);
   assert.equal(run('teamRows[0].key.value'),'fixture-one');
   assert(get('team-remove').disabled);
   // Polling unchanged results must not replace the DOM being selected/copied.
@@ -58,6 +64,15 @@ const newSession = () => run("session={role:'administrator',csrf:'fresh'};agentS
   assert(get('team-status').textContent.includes('HTTP 429'));
   assert(get('team-summary').textContent.includes('彙整失敗'));
   assert(get('team-results').children[0]);
+  // A failed native worker must show its error even when a partial result exists.
+  run("agentSnapshot.team={instance_id:'guard',phase:'failed',assignments:[{provider:'opencode',model:'fixture',phase:'failed',workspace:'fixture',workspace_scope:'deviation_detected',result:'partial',error:'fixed warning'}]};renderTeam(agentSnapshot.team)");
+  assert(get('team-results').children[0].children.some(x => x.textContent === 'partial'));
+  assert(get('team-results').children[0].children.some(x => x.textContent === 'fixed warning'));
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('疑似工作目錄切換')));
+  run("agentSnapshot.team.assignments[0].workspace_scope='unverified';renderTeam(agentSnapshot.team)");
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('工作範圍未經驗證')));
+  run("agentSnapshot.team.assignments[0].recovery={status:'failed',worker:2,reason:'HTTP 429',error:'無法改派'};renderTeam(agentSnapshot.team)");
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('自動改派：失敗 · 工作者 2 · HTTP 429 · 無法改派')));
   // Existing completed result does not mask a rejected new request.
   run("agentSnapshot.team={instance_id:'old-team',phase:'done',assignments:[],summary:''};renderTeam(agentSnapshot.team)");
   get('team-task').value='fixture task';
@@ -70,6 +85,80 @@ const newSession = () => run("session={role:'administrator',csrf:'fresh'};agentS
   assert(requests.some(r=>r.path.startsWith('/api/view?')));
   assert(get('team-status').textContent.includes('拒絕'));
   run('renderTeam(agentSnapshot.team)'); assert(get('team-status').textContent.includes('拒絕'));
+  // Updates are queued, retries keep their ID, and completed teams cannot accept them.
+  run("agentSnapshot.team={instance_id:'update-team',phase:'running',assignments:[],summary:''};renderTeam(agentSnapshot.team)");
+  get('team-update-text').value='new priority';
+  const update=get('team-update-send').listeners.click(), updateReq=take('/api/team/update');
+  const updateBody=JSON.parse(updateReq.opts.body);
+  assert.equal(updateBody.instance_id,'update-team'); assert.equal(updateBody.text,'new priority');
+  assert(get('team-update-send').disabled);
+  reply(updateReq,409); await update;
+  assert(get('team-status').textContent.includes('拒絕'));
+  const retry=get('team-update-send').listeners.click(), retryReq=take('/api/team/update');
+  assert.equal(JSON.parse(retryReq.opts.body).update_id,updateBody.update_id);
+  reply(retryReq,200,{instance_id:'update-team',phase:'running',summary:'',assignments:[],updates:[{text:'new priority',status:'pending'}]}); await retry;
+  assert.equal(get('team-update-text').value,'');
+  assert(get('team-updates').children[0].children.some(x=>x.textContent==='new priority'));
+  get('team-update-text').value='adjust native work'; get('team-update-worker').value='2';
+  const nativeUpdate=get('team-update-send').listeners.click(), nativeUpdateReq=take('/api/team/update');
+  assert.equal(JSON.parse(nativeUpdateReq.opts.body).worker,1);
+  reply(nativeUpdateReq,200,{instance_id:'update-team',phase:'running',summary:'',assignments:[],updates:[{text:'adjust native work',status:'cancelling'}]}); await nativeUpdate;
+  assert(get('team-updates').children[0].children.some(x=>x.textContent.includes('等待原生工作中止')));
+  get('team-update-worker').value='';
+  const history=get('team-history-load').listeners.click(), historyReq=take('/api/team/history');
+  reply(historyReq,200,{teams:['team-fixture']}); await history;
+  const detail=get('team-history-list').children[0].listeners.click(), detailReq=take('/api/team/history?team_id=team-fixture');
+  reply(detailReq,200,{phase:'interrupted',task:'fixture history'}); await detail;
+  assert(get('team-history-detail').textContent.includes('fixture history'));
+  get('team-resume-workers').value='1, 2'; get('team-resume-unknown').checked=true; get('team-resume-native').checked=true;
+  const resumed=get('team-resume-start').listeners.click(), claimReq=take('/api/team/resume/claim?team_id=team-fixture');
+  reply(claimReq,200,{claim:null}); await new Promise(r=>setImmediate(r));
+  const resumeReq=take('/api/team/resume'), resumeBody=JSON.parse(resumeReq.opts.body);
+  assert.deepEqual(resumeBody.workers,[0,1]); assert.equal(resumeBody.allow_unknown_direct,true); assert.equal(resumeBody.allow_native_handoff,true);
+  reply(resumeReq,200,{status:'requires_review',active:true,blocked:[2]}); await resumed;
+  assert(get('team-resume-detail').textContent.includes('requires_review'));
+  get('team-resume-native-worker').value='3';
+  const handoff=get('team-resume-handoff').listeners.click(), handoffReq=take('/api/team/resume/handoff');
+  assert.deepEqual(JSON.parse(handoffReq.opts.body),{team_id:'team-fixture',request_id:resumeBody.request_id,worker:2});
+  reply(handoffReq,200,{status:'requires_review',active:true}); await handoff;
+  assert(get('team-resume-status').textContent.includes('續跑進行中'));
+  const checkUnknown=get('team-resume-check').listeners.click(), checkUnknownReq=take('/api/team/resume');
+  reply(checkUnknownReq,200,{status:'requires_review',active:false,native_attempts:[{status:'unknown'}]}); await checkUnknown;
+  assert(get('team-resume-status').textContent.includes('結果未確認'));
+  const stoppedResume=get('team-resume-stop').listeners.click(), stopResumeReq=take('/api/team/resume/stop');
+  assert.equal(JSON.parse(stopResumeReq.opts.body).request_id,resumeBody.request_id);
+  reply(stopResumeReq,200,{status:'stopped',active:false}); await stoppedResume;
+  const staleHistory=get('team-history-list').children[0].listeners.click(), staleHistoryReq=take('/api/team/history?team_id=team-fixture');
+  run('signedOut()'); newSession();
+  reply(staleHistoryReq,200,{phase:'interrupted',task:'private old history'}); await staleHistory;
+  assert.equal(get('team-history-detail').textContent,'');
+  setRows(); run("agentSnapshot.team={instance_id:'update-team',phase:'running',assignments:[],summary:''};renderTeam(agentSnapshot.team)");
+  const summaryHistory=get('team-history-load').listeners.click(), summaryHistoryReq=take('/api/team/history');
+  reply(summaryHistoryReq,200,{teams:['summary-source']}); await summaryHistory;
+  const summaryDetail=get('team-history-list').children[0].listeners.click(), summaryDetailReq=take('/api/team/history?team_id=summary-source');
+  reply(summaryDetailReq,200,{phase:'interrupted'}); await summaryDetail;
+  get('team-resume-workers').value='';
+  const summaryOnly=get('team-resume-start').listeners.click(), summaryClaim=take('/api/team/resume/claim?team_id=summary-source');
+  reply(summaryClaim,200,{claim:null}); await new Promise(r=>setImmediate(r));
+  const summaryReq=take('/api/team/resume'); assert.deepEqual(JSON.parse(summaryReq.opts.body).workers,[]);
+  reply(summaryReq,200,{status:'requires_review',active:true}); await summaryOnly;
+  const summaryStop=get('team-resume-stop').listeners.click(), summaryStopReq=take('/api/team/resume/stop');
+  reply(summaryStopReq,200,{status:'stopped',active:false}); await summaryStop;
+  get('team-resume-native').checked=true;
+  const nativeOnly=get('team-resume-start').listeners.click(), nativeClaim=take('/api/team/resume/claim?team_id=summary-source');
+  reply(nativeClaim,200,{claim:null}); await new Promise(r=>setImmediate(r));
+  const nativeOnlyReq=take('/api/team/resume'); assert.equal(JSON.parse(nativeOnlyReq.opts.body).allow_native_handoff,true);
+  reply(nativeOnlyReq,200,{status:'requires_review',active:false,blocked:[0]}); await nativeOnly;
+  assert(get('team-resume-status').textContent.includes('需要檢查'));
+  run("agentSnapshot.team.phase='done';renderTeam(agentSnapshot.team)"); assert(get('team-update-send').disabled);
+  // A response from a prior login cannot replace the new team's state.
+  run("agentSnapshot.team={instance_id:'old-update-team',phase:'running',summary:'',assignments:[]};renderTeam(agentSnapshot.team)");
+  get('team-update-text').value='old update';
+  const oldUpdate=get('team-update-send').listeners.click(), oldUpdateReq=take('/api/team/update');
+  run('signedOut()'); newSession();
+  reply(oldUpdateReq,200,{instance_id:'old-update-team',phase:'running',summary:'old',assignments:[],updates:[{text:'old update'}]}); await oldUpdate;
+  assert.equal(run('agentSnapshot.team'),null); assert.equal(get('team-updates').children.length,0);
+  setRows();
   // Failed stop stays visible rather than reporting the previous running state.
   run("agentSnapshot.team={instance_id:'old-team',phase:'running',assignments:[],summary:''};renderTeam(agentSnapshot.team)");
   const failedStop = get('team-stop').listeners.click(); const stopReq = take('/api/team/stop');

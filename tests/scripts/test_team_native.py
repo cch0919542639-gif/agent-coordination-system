@@ -22,7 +22,7 @@ def test_native_workers_modify_distinct_worktrees_without_touching_dirty_source(
     before = subprocess.check_output(['git', 'status', '--porcelain=v1', '--untracked-files=all'], cwd=console['p'].root)
     workers_barrier = threading.Barrier(2, timeout=4)
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
             self.kind = kind; self.cwd = Path(cwd); self.phase = 'ready'; self.error = None
             self.response = ''; self.model = 'plan' if kind == 'direct' else kind + '/fixture'
         def snapshot(self): return dict(phase=self.phase, error=self.error, response=self.response, model=self.model)
@@ -64,7 +64,7 @@ def test_native_workers_modify_distinct_worktrees_without_touching_dirty_source(
 
 def test_native_permission_is_bound_to_team_worker_and_operation(console, monkeypatch):
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
             self.kind = kind; self.lock = threading.RLock(); self.permission = None
             self.phase = 'ready'; self.error = None; self.response = ''
             self.model = 'plan' if kind == 'direct' else 'hermes/fixture'
@@ -195,7 +195,7 @@ def test_main_ref_move_after_start_check_refuses_before_native_agent(system, mon
     original_provision = model_team.provision
     started = []
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None): started.append(kind)
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False): started.append(kind)
         def close(self): pass
     def moved_before_provision(manager, base, identifier, ref):
         subprocess.run(['git', 'update-ref', 'refs/remotes/origin/main', new], cwd=p.root, check=True)
@@ -269,9 +269,78 @@ def test_team_rechecks_confirmed_base_before_launch(system, monkeypatch):
     assert not launched
 
 
+def test_detected_workspace_move_fails_worker_and_preserves_partial_response(console, monkeypatch):
+    class FakeAgent:
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+            self.kind = kind; self.cwd = Path(cwd); self.phase = 'ready'; self.error = None
+            self.workspace_guard = workspace_guard
+            self.response = ''; self.deviation = False
+            self.model = 'plan' if kind == 'direct' else 'opencode/fixture'
+        def snapshot(self):
+            return dict(phase=self.phase, error=self.error, response=self.response, model=self.model, workspace_deviation=self.deviation)
+        def prompt(self, text):
+            if text.startswith('將以下總任務'): self.response = json.dumps(['review', 'edit']); return
+            if text.startswith('請根據以下'): self.response = 'partial summary'; return
+            if self.kind == 'direct': self.response = 'review'; return
+            assert self.workspace_guard
+            (self.cwd / 'partial.txt').write_text('retained', encoding='utf8')
+            self.response = 'partial answer'; self.deviation = True; self.phase = 'failed'
+            self.error = '偵測到疑似工作目錄切換；請人工核對工作範圍及成果。'
+        def close(self): self.phase = 'stopped'
+    monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
+    monkeypatch.setattr('web.api.executable', lambda kind: 'fixture.exe')
+    admin = login(console, 'administrator')
+    direct = dict(provider='deepseek', base_url='', privacy='standard', model='plan', api_key='fixture-key')
+    base = request(console, '/api/team/workspace', session=admin)[1]['base_sha']
+    payload = {'task':'edit','workers':[direct, {'kind':'opencode','model':''}], 'workspace_ack':True, 'workspace_base':base}
+    assert request(console, '/api/team/start', payload, admin)[0] == 200
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        team = request(console, '/api/agents', session=admin)[1]['team']
+        if team['phase'] in ('done', 'failed', 'cleanup_failed'): break
+        time.sleep(.05)
+    assert team['phase'] == 'failed'
+    row = team['assignments'][1]
+    assert row['phase'] == 'failed' and row['workspace_scope'] == 'deviation_detected'
+    assert row['result'] == 'partial answer' and 'partial.txt' in row['changes']
+
+
+@pytest.mark.parametrize('empty_response', [False, True])
+def test_workspace_move_between_ready_and_stop_is_not_marked_done(console, monkeypatch, empty_response):
+    class FakeAgent:
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+            self.kind = kind; self.phase = 'ready'; self.error = None; self.response = ''; self.deviation = False
+            self.model = 'plan' if kind == 'direct' else 'opencode/fixture'
+        def snapshot(self):
+            return dict(phase=self.phase, error=self.error, response=self.response, model=self.model, workspace_deviation=self.deviation)
+        def prompt(self, text):
+            if text.startswith('將以下總任務'): self.response = json.dumps(['review', 'edit'])
+            elif text.startswith('請根據以下'): self.response = 'partial summary'
+            else: self.response = '' if empty_response and self.kind == 'opencode' else 'partial answer'
+        def close(self):
+            if self.kind == 'opencode': self.deviation = True
+            self.phase = 'stopped'
+    monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
+    monkeypatch.setattr('web.api.executable', lambda kind: 'fixture.exe')
+    admin = login(console, 'administrator')
+    direct = dict(provider='deepseek', base_url='', privacy='standard', model='plan', api_key='fixture-key')
+    base = request(console, '/api/team/workspace', session=admin)[1]['base_sha']
+    payload = {'task':'edit','workers':[direct, {'kind':'opencode','model':''}], 'workspace_ack':True, 'workspace_base':base}
+    assert request(console, '/api/team/start', payload, admin)[0] == 200
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        team = request(console, '/api/agents', session=admin)[1]['team']
+        if team['phase'] in ('done', 'failed', 'cleanup_failed'): break
+        time.sleep(.05)
+    row = team['assignments'][1]
+    assert team['phase'] == 'failed' and row['phase'] == 'failed'
+    assert row['workspace_scope'] == 'deviation_detected'
+    assert row['result'] == ('' if empty_response else 'partial answer')
+
+
 def test_failed_native_work_preserves_and_reports_changes(console, monkeypatch):
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
             self.kind = kind; self.cwd = Path(cwd); self.phase = 'ready'; self.error = None
             self.response = ''; self.model = 'plan' if kind == 'direct' else 'opencode/fixture'
         def snapshot(self): return dict(phase=self.phase,error=self.error,response=self.response,model=self.model)
@@ -328,7 +397,7 @@ def test_stop_does_not_wait_for_workspace_creation_or_start_native_agent(system,
     entered, release = threading.Event(), threading.Event()
     started = []
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None): started.append(kind)
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False): started.append(kind)
         def close(self): pass
     def slow_provision(manager, base, identifier, ref='HEAD'):
         entered.set()
@@ -370,8 +439,8 @@ def test_real_opencode_writes_only_fixture_worktree(system, monkeypatch):
             elif text.startswith('請根據以下'): self.response = 'Fixture summary.'
             else: self.response = 'Text review complete.'
         def close(self): self.phase = 'stopped'
-    def factory(kind, cwd, direct_config=None):
-        return Planner() if kind == 'direct' else RealAgentSession(kind, cwd)
+    def factory(kind, cwd, direct_config=None, workspace_guard=False):
+        return Planner() if kind == 'direct' else RealAgentSession(kind, cwd, workspace_guard=workspace_guard)
     monkeypatch.setattr(model_team, 'AgentSession', factory)
     configs = [dict(kind='direct',provider='fixture',base_url='',privacy='standard',models=['fixture']),
                dict(kind='opencode',provider='opencode',base_url='',privacy='',models=[''])]

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 import time
 
 import pytest
@@ -24,8 +25,9 @@ def test_report_requires_owner_admin_exact_reply_and_is_not_replayed(console, mo
         def __init__(self, name, cwd, deadline=None):
             self.lock = threading.RLock(); self.phase = 'ready'; self.error = None
             self.response = 'external data'; self.turn = 1
+            self.closed = False; self.cleanup_failed = False; self.job = None; self.cleanup_done = threading.Event(); self.cleanup_done.set()
         def snapshot(self): return {'phase': self.phase, 'response': self.response}
-        def close(self): self.phase = 'stopped'
+        def close(self): self.phase = 'stopped'; self.closed = True
     monkeypatch.setattr('web.api.AgentSession', Fake)
     sent = []
     monkeypatch.setattr('web.api.codex_report.enqueue', lambda *args: sent.append(args))
@@ -142,6 +144,45 @@ def test_native_probe_verifies_artifact_and_cleanup_without_recording_private_ou
     assert 'private' not in json.dumps(result) and 'response' not in result
 
 
+@pytest.mark.parametrize('update', [
+    {'sessionUpdate':'tool_call', 'toolName':'opencode_session_move'},
+    {'sessionUpdate':'tool_call_update', 'toolName':'opencode_worktree_create'},
+    {'sessionUpdate':'tool_call', 'title':'execute', 'rawInput':{'code':'await opencode.session.move({directory:"private-secret"})'}},
+    {'sessionUpdate':'tool_call', 'title':'execute', 'rawInput':{'code':'await opencode.worktree_create({name:"fixture"})'}},
+])
+def test_team_workspace_move_is_sticky_and_sanitized(update):
+    import threading
+    agent = agent_control.AgentSession.__new__(agent_control.AgentSession)
+    agent.lock = threading.RLock(); agent.closed = False; agent.agent = 'opencode'
+    agent.workspace_guard = True; agent.workspace_deviation = False
+    agent.phase = 'running'; agent.error = None; agent.response = 'partial'; agent.activity = []; agent.session = 'fixture-session'
+    agent._cleanup = lambda: None
+    agent._message({'method':'session/update', 'params':{'sessionId':'fixture-session','update':update}})
+    assert agent.workspace_deviation and agent.phase == 'failed'
+    assert '工作目錄切換' in agent.error and 'private-secret' not in agent.error
+    agent._message({'method':'session/update', 'params':{'update':{'sessionUpdate':'agent_message_chunk', 'content':{'type':'text','text':'success'}}}})
+    assert agent.phase == 'failed' and agent.response == 'partial'
+
+
+def test_workspace_move_detection_does_not_claim_unknown_operations_safe():
+    assert not agent_control.workspace_move_event({'sessionUpdate':'tool_call', 'title':'execute', 'rawInput':{'code':'await example()'}})
+    assert not agent_control.workspace_move_event({'sessionUpdate':'tool_call_update', 'rawInput':{}})
+    # Wrapped, indirect, or dynamic code is not verified by this detector.
+    assert not agent_control.workspace_move_event({'sessionUpdate':'tool_call', 'rawInput':{'code':'let x = await opencode.session.move({})'}})
+
+
+def test_workspace_move_from_other_session_does_not_fail_owned_session():
+    import threading
+    agent = agent_control.AgentSession.__new__(agent_control.AgentSession)
+    agent.lock = threading.RLock(); agent.closed = False; agent.agent = 'opencode'
+    agent.workspace_guard = True; agent.workspace_deviation = False; agent.session = 'owned'
+    agent.phase = 'running'; agent.error = None; agent.response = ''; agent.activity = []
+    agent._cleanup = lambda: None
+    event = {'sessionUpdate':'tool_call', 'toolName':'opencode_session_move'}
+    agent._message({'method':'session/update', 'params':{'sessionId':'other', 'update':event}})
+    assert agent.phase == 'running' and not agent.workspace_deviation
+
+
 def test_direct_execution_permission_reply_is_once_only_and_bounded():
     def request(options):
         return {'id':8,'method':'session/request_permission','params':{'options':options}}
@@ -155,6 +196,72 @@ def test_direct_execution_permission_reply_is_once_only_and_bounded():
     assert agent_bridge.automatic_permission_reply({'method':'session/request_permission'}) is None
     assert agent_bridge.MANUAL_PERMISSION_CONFIG['permissions'][0]['effect'] == 'ask'
     assert agent_bridge.OPENCODE_CONSOLE_CONFIG['permissions'] == [{'action':'*','resource':'*','effect':'allow'}]
+
+
+def fake_native_cancellation():
+    import threading
+    agent = agent_control.AgentSession.__new__(agent_control.AgentSession)
+    agent.lock = threading.RLock(); agent.agent = 'opencode'; agent.closed = False
+    agent.session = 'owned-session'; agent.phase = 'running'; agent.turn = 4
+    agent.pending = {5: ('prompt', 4)}; agent.permission = None; agent.error = None
+    agent.cancel_status = None; agent.cancel_turn = None; agent.cancel_timer = None
+    agent.prompt_timer = None; agent.response = 'partial'; agent.activity = []
+    sent = []; agent._send = sent.append; agent._cleanup = lambda: None
+    return agent, sent
+
+
+def test_cancel_waits_for_matching_ack_and_cancels_permissions():
+    agent, sent = fake_native_cancellation()
+    agent.permission = {'request_id': 33}
+    try:
+        assert agent.request_cancel() == 4 and agent.request_cancel() == 4
+        assert sent == [
+            {'jsonrpc':'2.0', 'method':'session/cancel', 'params':{'sessionId':'owned-session'}},
+            {'jsonrpc':'2.0', 'id':33, 'result':{'outcome':{'outcome':'cancelled'}}}]
+        assert agent.phase == 'running' and agent.cancel_status == 'requested'
+        agent._message({'id':34, 'method':'session/request_permission', 'params':{}})
+        assert sent[-1] == {'jsonrpc':'2.0', 'id':34, 'result':{'outcome':{'outcome':'cancelled'}}}
+        agent._message({'id':5, 'result':{'stopReason':'cancelled'}})
+        assert agent.phase == 'ready' and agent.cancel_status == 'confirmed'
+        assert agent.cancel_turn == 4 and agent.response == 'partial'
+    finally:
+        if agent.cancel_timer: agent.cancel_timer.cancel()
+
+
+@pytest.mark.parametrize(('reply','status','phase'), [
+    ({'result':{'stopReason':'end_turn'}}, 'completed', 'ready'),
+    ({'result':{'stopReason':'max_tokens'}}, 'unconfirmed', 'failed'),
+    ({'error':{'message':'private-secret'}}, 'unconfirmed', 'failed'),
+])
+def test_cancel_completion_race_and_errors_never_claim_cancellation(reply, status, phase):
+    agent, _ = fake_native_cancellation()
+    try:
+        agent.request_cancel()
+        agent._message({'id':5, **reply})
+        assert agent.cancel_status == status and agent.phase == phase
+        assert 'private-secret' not in (agent.error or '')
+    finally:
+        if agent.cancel_timer: agent.cancel_timer.cancel()
+
+
+def test_cancel_timeout_is_sticky_and_late_reply_cannot_confirm():
+    agent, _ = fake_native_cancellation()
+    agent.request_cancel()
+    timer = agent.cancel_timer; timer.cancel()
+    agent._cancel_timeout(3)
+    assert agent.cancel_status == 'requested'
+    agent._cancel_timeout(4)
+    assert agent.cancel_status == 'unconfirmed' and agent.phase == 'failed'
+    agent._message({'id':5, 'result':{'stopReason':'cancelled'}})
+    assert agent.cancel_status == 'unconfirmed' and agent.phase == 'failed'
+
+
+def test_cancel_send_failure_is_unconfirmed_and_fails_closed():
+    agent, _ = fake_native_cancellation()
+    agent._send = lambda _: (_ for _ in ()).throw(OSError('secret transport detail'))
+    with pytest.raises(agent_control.StateError): agent.request_cancel()
+    assert agent.cancel_status == 'unconfirmed' and agent.phase == 'failed'
+    assert 'secret' not in agent.error
 
 
 def test_startup_error_suggests_reconnect_without_exposing_details():
@@ -781,9 +888,11 @@ def test_permission_preview_preserves_content_and_rejects_truncated_operations(t
 
 def test_http_role_csrf_and_session_isolation(console, monkeypatch):
     class Fake:
-        def __init__(self, name, cwd, deadline=None): self.name = name; self.phase = 'ready'; self.deadline = deadline
+        def __init__(self, name, cwd, deadline=None):
+            self.name = name; self.phase = 'ready'; self.deadline = deadline; self.lock = threading.RLock()
+            self.closed = False; self.cleanup_failed = False; self.job = None; self.cleanup_done = threading.Event(); self.cleanup_done.set()
         def snapshot(self): return dict(agent=self.name, phase=self.phase, response='private test')
-        def close(self): self.phase = 'stopped'
+        def close(self): self.phase = 'stopped'; self.closed = True
     monkeypatch.setattr('web.api.AgentSession', Fake)
     viewer = login(console, 'viewer'); admin = login(console, 'administrator'); other = login(console, 'administrator')
     assert request(console, '/api/agent/start', {'agent': 'opencode'}, viewer)[0] == 403
@@ -806,9 +915,11 @@ def test_login_persists_and_logout_stops_owned_agent(console, monkeypatch):
         def cancel(self): self.cancelled = True
         def fire(self): self.callback(*self.args)
     class Fake:
-        def __init__(self, name, cwd, deadline=None): self.phase = 'ready'; self.deadline = deadline
+        def __init__(self, name, cwd, deadline=None):
+            self.phase = 'ready'; self.deadline = deadline; self.lock = threading.RLock()
+            self.closed = False; self.cleanup_failed = False; self.job = None; self.cleanup_done = threading.Event(); self.cleanup_done.set()
         def snapshot(self): return {'phase': self.phase}
-        def close(self): self.phase = 'stopped'
+        def close(self): self.phase = 'stopped'; self.closed = True
     monkeypatch.setattr('web.api.threading.Timer', Timer)
     monkeypatch.setattr('web.api.AgentSession', Fake)
     admin = login(console, 'administrator')

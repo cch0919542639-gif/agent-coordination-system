@@ -18,6 +18,24 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 from worker_process_guard import GuardError, JobProcess
 
 DIRECT_PROMPT_TIMEOUT_SECONDS = 100
+NATIVE_CANCEL_TIMEOUT_SECONDS = 15
+
+# This recognises only explicit ACP tool identifiers / static Code Mode calls;
+# notifications are observational, not an operating-system sandbox.
+WORKSPACE_MOVE = re.compile(r'^\s*(?:await\s+)?(?:opencode_session_move|opencode_worktree_create|opencode\s*\.\s*session\s*\.\s*move|opencode\s*\.\s*worktree_create)\s*\(')
+WORKSPACE_MOVE_TOOLS = {'opencode_session_move', 'opencode_worktree_create'}
+
+
+def workspace_move_event(update):
+    if not isinstance(update, dict) or update.get('sessionUpdate') not in ('tool_call', 'tool_call_update'):
+        return False
+    if any(update.get(key) in WORKSPACE_MOVE_TOOLS for key in ('name', 'toolName') if isinstance(update.get(key), str)):
+        return True
+    raw = update.get('rawInput')
+    if not isinstance(raw, dict):
+        return False
+    code = raw.get('code')
+    return isinstance(code, str) and bool(WORKSPACE_MOVE.match(code))
 
 AGENTS = {'opencode': 'OpenCode', 'hermes': 'Hermes', 'direct': '直接模型'}
 
@@ -91,7 +109,7 @@ def models_from_result(result):
 
 
 class AgentSession:
-    def __init__(self, agent, cwd, deadline=None, direct_config=None):
+    def __init__(self, agent, cwd, deadline=None, direct_config=None, workspace_guard=False):
         self.agent = agent; self.cwd = str(cwd); self.lock = threading.RLock()
         self.direct_config = direct_config
         self.privacy = (direct_config or {}).get('privacy', 'zdr') if agent == 'direct' else None
@@ -101,10 +119,12 @@ class AgentSession:
         self.phase = 'starting'; self.error = None; self.models = []; self.model = None
         self.method = None; self.session = None; self.response = ''; self.activity = []; self.turn = 0
         self.permission = None; self.pending = {}; self.next_id = 1
+        self.workspace_guard = bool(workspace_guard); self.workspace_deviation = False
         self.job = self.sock = self.listener = None; self.closed = False
         self.cleanup_done = threading.Event(); self.cleanup_done.set()
         self.cleanup_failed = False
         self.prompt_timer = None
+        self.cancel_timer = None; self.cancel_status = None; self.cancel_turn = None
         self.started = threading.Event()
         self.expiry = None
         if deadline is not None:
@@ -115,7 +135,8 @@ class AgentSession:
     def snapshot(self):
         with self.lock:
             return dict(agent=self.agent, phase=self.phase, error=self.error, privacy=self.privacy, provider=self.provider, base_url=self.base_url, instance_id=self.instance_id, models=list(self.models),
-                        model=self.model, response=self.response, activity=list(self.activity),
+                        model=self.model, response=self.response, activity=list(self.activity), workspace_deviation=getattr(self, 'workspace_deviation', False),
+                        cancel_status=getattr(self, 'cancel_status', None), cancel_turn=getattr(self, 'cancel_turn', None),
                         permission=self.permission and {k: self.permission[k] for k in ('title', 'details', 'options')})
 
     def _send(self, value):
@@ -211,6 +232,13 @@ class AgentSession:
                     return
                 if method == 'session/update' and isinstance(params, dict):
                     update = params.get('update') or {}; kind = update.get('sessionUpdate')
+                    if (getattr(self, 'workspace_guard', False) and self.agent == 'opencode'
+                            and isinstance(self.session, str) and params.get('sessionId') == self.session
+                            and workspace_move_event(update)):
+                        self.workspace_deviation = True
+                        self.phase = 'failed'; self.error = '偵測到疑似工作目錄切換；請人工核對工作範圍及成果。'
+                        self._cleanup()
+                        return
                     if kind == 'agent_message_chunk':
                         content = update.get('content') or {}
                         if content.get('type') == 'text' and isinstance(content.get('text'), str):
@@ -225,6 +253,9 @@ class AgentSession:
                             self._cleanup()
                             return
                         self.models, self.model, self.method = models_from_result({'configOptions': update['configOptions']})
+                    return
+                if 'id' in msg and method == 'session/request_permission' and getattr(self, 'cancel_status', None) == 'requested':
+                    self._send(dict(jsonrpc='2.0', id=msg['id'], result=dict(outcome=dict(outcome='cancelled'))))
                     return
                 if 'id' in msg and method == 'session/request_permission' and not self.permission:
                     choices = []
@@ -248,7 +279,15 @@ class AgentSession:
             kind, supplied = pending
             if kind == 'prompt' and getattr(self, 'prompt_timer', None):
                 self.prompt_timer.cancel(); self.prompt_timer = None
+            cancelling = kind == 'prompt' and getattr(self, 'cancel_status', None) == 'requested' and supplied == getattr(self, 'cancel_turn', None)
+            if cancelling and getattr(self, 'cancel_timer', None):
+                self.cancel_timer.cancel(); self.cancel_timer = None
             if 'error' in msg:
+                if cancelling:
+                    self.cancel_status = 'unconfirmed'; self.phase = 'failed'
+                    self.error = 'Agent 取消結果未確認，請停止程序並檢查成果。'
+                    self._cleanup()
+                    return
                 error = msg.get('error') or {}
                 # Do not expose raw provider errors, which may contain credentials or paths.
                 status = response_status(error)
@@ -312,6 +351,14 @@ class AgentSession:
                     self.model = supplied; self.error = None
                 self.phase = 'ready'
             elif kind == 'prompt':
+                if cancelling:
+                    reason = result.get('stopReason')
+                    self.cancel_status = 'confirmed' if reason == 'cancelled' else 'completed' if reason == 'end_turn' else 'unconfirmed'
+                    if self.cancel_status == 'unconfirmed':
+                        self.phase = 'failed'; self.permission = None
+                        self.error = 'Agent 取消結果未確認，請停止程序並檢查成果。'
+                        self._cleanup()
+                        return
                 self.phase = 'ready'; self.permission = None
                 self.error = {'end_turn': None, 'refusal': 'Agent 拒絕了這次請求。',
                               'max_tokens': 'Agent 達到回覆長度上限，回覆可能不完整。',
@@ -338,10 +385,39 @@ class AgentSession:
             if self.agent == 'hermes' and len(parts) > 1 and parts[0].startswith('/') and parts[0].lstrip('/').lower() == 'model':
                 raise StateError('Use the model selector to switch Hermes models.')
             self.response = ''; self.activity = []; self.error = None; self.phase = 'running'; self.turn += 1
-            self._request('session/prompt', dict(sessionId=self.session, prompt=[dict(type='text', text=text)]), 'prompt')
+            self.cancel_status = None; self.cancel_turn = None
+            self._request('session/prompt', dict(sessionId=self.session, prompt=[dict(type='text', text=text)]), 'prompt', self.turn)
             if self.agent == 'direct':
                 self.prompt_timer = threading.Timer(DIRECT_PROMPT_TIMEOUT_SECONDS, self._prompt_timeout, args=(self.turn,))
                 self.prompt_timer.daemon = True; self.prompt_timer.start()
+
+    def request_cancel(self):
+        """Request native ACP cancellation; confirmation is an owned turn response, not a process boundary."""
+        with self.lock:
+            if self.agent not in ('opencode', 'hermes') or self.closed or self.phase != 'running' or not self.session:
+                raise StateError('No running native turn.')
+            if self.cancel_status == 'requested': return self.cancel_turn
+            self.cancel_status = 'requested'; self.cancel_turn = self.turn
+            try:
+                self._send(dict(jsonrpc='2.0', method='session/cancel', params=dict(sessionId=self.session)))
+                if self.permission:
+                    self._send(dict(jsonrpc='2.0', id=self.permission['request_id'], result=dict(outcome=dict(outcome='cancelled'))))
+                    self.permission = None
+            except Exception:
+                self.cancel_status = 'unconfirmed'; self.phase = 'failed'
+                self.error = 'Agent 取消結果未確認，請停止程序並檢查成果。'
+                self._cleanup()
+                raise StateError('Cancellation was not confirmed.') from None
+            self.cancel_timer = threading.Timer(NATIVE_CANCEL_TIMEOUT_SECONDS, self._cancel_timeout, args=(self.cancel_turn,))
+            self.cancel_timer.daemon = True; self.cancel_timer.start()
+            return self.cancel_turn
+
+    def _cancel_timeout(self, turn):
+        with self.lock:
+            if self.closed or self.cancel_status != 'requested' or self.cancel_turn != turn: return
+            self.cancel_timer = None; self.cancel_status = 'unconfirmed'; self.phase = 'failed'
+            self.error = 'Agent 取消逾時，未確認結果；請檢查成果。'
+        self._cleanup()
 
     def _prompt_timeout(self, turn):
         with self.lock:
@@ -360,13 +436,17 @@ class AgentSession:
         if self.expiry is not None:
             self.expiry.cancel()
         with self.lock:
+            if getattr(self, 'cancel_status', None) == 'requested': self.cancel_status = 'unconfirmed'
             self.closed = True; self.phase = 'stopped'; self.permission = None
         self._cleanup()
 
     def _cleanup(self):
         with self.lock:
+            if getattr(self, 'cancel_status', None) == 'requested': self.cancel_status = 'unconfirmed'
             if getattr(self, 'prompt_timer', None):
                 self.prompt_timer.cancel(); self.prompt_timer = None
+            if getattr(self, 'cancel_timer', None):
+                self.cancel_timer.cancel(); self.cancel_timer = None
             sock, job, listener = self.sock, self.job, self.listener
             self.sock = self.job = self.listener = None
             if job and hasattr(self, 'cleanup_done'): self.cleanup_done.clear()

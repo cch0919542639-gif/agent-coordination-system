@@ -237,7 +237,86 @@ def test_invalid_plan_never_dispatches_workers(console, monkeypatch):
         if state['phase'] == 'failed': break
         time.sleep(.05)
     assert state['phase'] == 'failed' and len(prompts) == 1
+    assert '子任務清單' in state['error']
     assert not any(row['result'] for row in state['assignments'])
+
+
+def test_six_workers_run_and_seven_are_rejected(console, monkeypatch):
+    barrier = threading.Barrier(6, timeout=5)
+    class FakeAgent:
+        def __init__(self, agent, root, direct_config):
+            self.phase = 'ready'; self.error = None; self.response = ''
+        def snapshot(self): return dict(phase=self.phase, error=self.error, response=self.response)
+        def prompt(self, text):
+            if text.startswith('將以下總任務'):
+                self.response = json.dumps([f'task {i}' for i in range(6)])
+            elif text.startswith('請根據以下'):
+                self.response = 'summary'
+            else:
+                self.phase = 'running'
+                def complete():
+                    barrier.wait(); self.response = 'done'; self.phase = 'ready'
+                threading.Thread(target=complete, daemon=True).start()
+        def close(self): self.phase = 'stopped'
+    monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
+    admin = login(console, 'administrator')
+    worker = dict(provider='deepseek', base_url='', privacy='standard', model='one', api_key='fixture-key')
+    assert request(console, '/api/team/start', {'task':'fixture', 'workers':[worker] * 7}, admin)[0] == 400
+    assert request(console, '/api/team/start', {'task':'fixture', 'workers':[worker] * 6}, admin)[0] == 200
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        team = request(console, '/api/agents', session=admin)[1]['team']
+        if team['phase'] in ('done', 'failed'): break
+        time.sleep(.05)
+    assert team['phase'] == 'done' and len(team['assignments']) == 6
+    assert all(row['result'] == 'done' for row in team['assignments'])
+
+
+def test_planner_rate_limit_is_reported_without_provider_text(console, monkeypatch):
+    class FakeAgent:
+        def __init__(self, agent, root, direct_config):
+            self.phase = 'ready'; self.error = None; self.response = ''
+        def snapshot(self): return dict(phase=self.phase, error=self.error, response=self.response)
+        def prompt(self, text): self.error = 'Agent 請求失敗（HTTP 429）。private-secret'
+        def close(self): self.phase = 'stopped'
+    monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
+    admin = login(console, 'administrator')
+    worker = dict(provider='deepseek', base_url='', privacy='standard', model='one', api_key='fixture-key')
+    assert request(console, '/api/team/start', {'task':'fixture', 'workers':[worker] * 2}, admin)[0] == 200
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        team = request(console, '/api/agents', session=admin)[1]['team']
+        if team['phase'] == 'failed': break
+        time.sleep(.05)
+    assert '規劃模型' in team['error'] and 'HTTP 429' in team['error'] and '額度' in team['error']
+    assert 'private-secret' not in json.dumps(team)
+    assert not any(row['task'] for row in team['assignments'])
+
+
+def test_summary_receives_safe_worker_failure_category(console, monkeypatch):
+    summary_prompts = []
+    class FakeAgent:
+        def __init__(self, agent, root, direct_config):
+            self.provider = direct_config['provider']; self.phase = 'ready'; self.error = None; self.response = ''
+        def snapshot(self): return dict(phase=self.phase, error=self.error, response=self.response)
+        def prompt(self, text):
+            if text.startswith('將以下總任務'): self.response = '["first", "second"]'
+            elif text.startswith('請根據以下'): summary_prompts.append(text); self.response = 'partial summary'
+            elif self.provider == 'agnes': self.error = 'Agent 請求失敗（HTTP 429）。'
+            else: self.response = 'completed work'
+        def close(self): self.phase = 'stopped'
+    monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
+    admin = login(console, 'administrator')
+    worker = dict(provider='deepseek', base_url='', privacy='standard', model='one', api_key='fixture-key')
+    assert request(console, '/api/team/start', {'task':'fixture', 'workers':[worker, {**worker, 'provider':'agnes'}]}, admin)[0] == 200
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline:
+        team = request(console, '/api/agents', session=admin)[1]['team']
+        if team['phase'] in ('done', 'failed'): break
+        time.sleep(.05)
+    assert team['assignments'][0]['result'] == 'completed work'
+    assert len(summary_prompts) == 1 and 'HTTP 429' in summary_prompts[0] and '額度' in summary_prompts[0]
+    assert 'fixture-key' not in summary_prompts[0]
 
 
 def test_one_dispatch_failure_preserves_other_result(console, monkeypatch):

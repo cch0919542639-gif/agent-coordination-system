@@ -16,6 +16,9 @@ let handoffSnapshot = null, handoffSignature = '';
 let agentSnapshot = null, agentSignature = '', permissionSignature = '', agentBusy = false, agentActionError = '', agentActionMessage = '';
 let agentPromptSent = {}, directCatalogGeneration = 0, directRenderedInstance = '';
 let teamRows = [], teamBusy = false, credentialBusy = false, teamActionError = '', teamResultsSignature = '', teamActionGeneration = 0, teamWorkspace = null;
+let teamPendingUpdate = null;
+let teamHistoryGeneration = 0;
+let teamResumeSource = null, teamResumeRequest = null;
 let timer = null, pending = null, generation = 0, plan = null, actionBusy = false, revision = 0, authGeneration = 0;
 const staleWorkspaceMessage = '專案版本已改變；請重新確認來源專案及版本。';
 function node(tag, content, cls) { const n = document.createElement(tag); if (content !== undefined) n.textContent = content; if (cls) n.className = cls; return n; }
@@ -60,7 +63,10 @@ function signedOut() {
   $('direct-privacy').value = 'zdr'; $('direct-privacy-note').textContent = '零資料保留模式只使用符合條件的端點。';
   directCredentials.reset();
   for (const row of teamRows) row.key.value = '';
-  teamRows = []; teamBusy = false; teamActionError = ''; teamResultsSignature = ''; teamActionGeneration++; $('team-workers').replaceChildren();
+  teamRows = []; teamBusy = false; teamActionError = ''; teamResultsSignature = ''; teamActionGeneration++; teamPendingUpdate = null; $('team-workers').replaceChildren();
+  $('team-update-text').value = ''; $('team-update-worker').value = ''; $('team-updates').replaceChildren();
+  teamHistoryGeneration++; $('team-history-status').textContent = ''; $('team-history-list').replaceChildren(); $('team-history-detail').textContent = '';
+  teamResumeSource = teamResumeRequest = null; $('team-resume-workers').value = ''; $('team-resume-unknown').checked = false; $('team-resume-native').checked = false; $('team-resume-replan').checked = false; $('team-resume-native-worker').value = ''; $('team-resume-status').textContent = ''; $('team-resume-detail').textContent = '';
   $('team-results').replaceChildren(); $('team-summary').textContent = ''; $('team-task').value = ''; $('team-workspace-ack').checked = false;
   teamWorkspace = null; $('team-workspace-source').textContent = '使用原生 Agent 前請確認來源專案與版本。';
   $('close-other-sessions').checked = false;
@@ -315,7 +321,7 @@ async function operation(path, body) {
   finally { actionBusy = false; }
 }
 function addTeamWorker() {
-  if (teamRows.length >= 4) return;
+  if (teamRows.length >= 6) return;
   const index = teamRows.length + 1, box = node('fieldset');
   box.append(node('legend', index === 1 ? '模型 1 · 規劃與彙整' : `模型 ${index}`));
   let fieldIndex = 0;
@@ -374,9 +380,12 @@ function renderTeam(team) {
   if (!teamRows.length) { addTeamWorker(); addTeamWorker(); }
   const active = team && ['starting','planning','running','summarizing','cleaning','stopping','cleanup_failed'].includes(team.phase);
   $('team-start').disabled = session.role !== 'administrator' || teamBusy || credentialBusy || active;
-  $('team-add').disabled = session.role !== 'administrator' || teamBusy || active || teamRows.length >= 4;
+  $('team-add').disabled = session.role !== 'administrator' || teamBusy || active || teamRows.length >= 6;
   $('team-remove').disabled = session.role !== 'administrator' || teamBusy || active || teamRows.length <= 2;
   $('team-stop').disabled = session.role !== 'administrator' || teamBusy || !active || ['cleaning','stopping','cleanup_failed'].includes(team?.phase);
+  $('team-update-text').disabled = session.role !== 'administrator' || teamBusy || !['starting','planning','running'].includes(team?.phase);
+  $('team-update-worker').disabled = $('team-update-text').disabled;
+  $('team-update-send').disabled = $('team-update-text').disabled;
   $('team-workspace-ack').disabled = session.role !== 'administrator' || teamBusy || active;
   $('team-workspace-check').disabled = session.role !== 'administrator' || teamBusy || active;
   $('team-workspace-ref').disabled = session.role !== 'administrator' || teamBusy || active;
@@ -388,13 +397,28 @@ function renderTeam(team) {
     for (const control of [row.credentials.use,row.credentials.save,row.credentials.remove,row.credentials.check]) control.disabled = locked || credentialBusy || !direct;
     row.privacy.disabled = locked || !direct || row.provider.value !== 'openrouter';
   }
-  $('team-status').textContent = teamActionError || (team ? ({starting:'正在連線模型',planning:'正在拆分任務',running:'各模型執行中',summarizing:'正在彙整',cleaning:'正在清理模型程序',stopping:'正在停止模型程序',cleanup_failed:'程序停止狀態未確認',done:'已完成',failed:'任務未完全成功',stopped:'已停止'})[team.phase] + (team.error ? '：' + team.error : '') : '尚未執行');
-  const signature = JSON.stringify([team?.assignments || [], team?.summary || '']);
+  $('team-status').textContent = teamActionError || (team ? ({starting:'正在連線模型',planning:'正在拆分任務',running:'各模型執行中',summarizing:'正在彙整',cleaning:'正在清理模型程序',stopping:'正在停止模型程序',cleanup_failed:'程序停止狀態未確認',done:'已取得回報（成果待驗證）',failed:'任務未完全成功',stopped:'已停止'})[team.phase] + (team.error ? '：' + team.error : '') : '尚未執行');
+  const signature = JSON.stringify([team?.assignments || [], team?.summary || '', team?.updates || []]);
   if (signature === teamResultsSignature) return;
   teamResultsSignature = signature;
-  $('team-results').replaceChildren(); $('team-summary').textContent = team?.summary || '';
+  $('team-results').replaceChildren(); $('team-updates').replaceChildren(); $('team-summary').textContent = team?.summary || '';
+  for (const update of (team?.updates || [])) {
+    const label = ({pending:'等待處理',queued:'等待處理',paused:'尚未送出，可續跑',planning:'規劃中',cancelling:'等待原生工作中止',running:'處理中',responded:'已回覆（待驗證）',done:'已處理',failed:'處理失敗',stopped:'已停止'})[update.status] || update.status || '等待處理';
+    const box=node('section'); box.append(node('p', `任務更新 · ${label}`), node('pre', update.text || ''));
+    if (update.error) box.append(node('p', update.error));
+    if (update.original_result) box.append(node('p','更新前的部分回報：'), node('pre',update.original_result));
+    if (update.result) box.append(node('pre', update.result));
+    $('team-updates').append(box);
+  }
   for (const [i,row] of (team?.assignments || []).entries()) {
-    const box=node('section'); box.append(node('h4', `工作者 ${i+1} · ${row.provider} · ${row.model} · ${row.phase}`), node('p', `隱私模式：${row.privacy || '依原生設定'}${row.base_url ? ' · 端點：' + row.base_url : ''}${row.workspace ? ' · 工作目錄：' + row.workspace : ''}`), node('p',row.task || '等待分工'),node('pre',row.result || row.error || ''));
+    const box=node('section'); box.append(node('h4', `工作者 ${i+1} · ${row.provider} · ${row.model} · ${row.phase}`), node('p', `隱私模式：${row.privacy || '依原生設定'}${row.base_url ? ' · 端點：' + row.base_url : ''}${row.workspace ? ' · 工作目錄：' + row.workspace : ''}`), node('p',row.task || '等待分工'),node('pre',row.result || ''));
+    if (row.error) box.append(node('p', row.error));
+    if (row.recovery) {
+      const recovery = row.recovery, status = ({running:'進行中',done:'已回覆（待驗證）',failed:'失敗'})[recovery.status] || recovery.status;
+      box.append(node('p', `自動改派${status ? '：' + status : ''}${recovery.worker ? ' · 工作者 ' + recovery.worker : ''}${recovery.reason ? ' · ' + recovery.reason : ''}${recovery.error ? ' · ' + recovery.error : ''}`));
+      if (recovery.original_result) box.append(node('p','原工作者部分回報：'), node('pre',recovery.original_result));
+    }
+    if (row.workspace) box.append(node('p', row.workspace_scope === 'deviation_detected' ? '偵測到疑似工作目錄切換；請人工檢查所有成果。' : '工作範圍未經驗證；以下清單僅包含指定工作目錄，無法確認其他路徑。'));
     if (row.workspace) box.append(node('p', `基底提交：${team.base_sha || '未知'}；已追蹤與未忽略的變更：`), node('pre', (row.changes || []).join('\n') || '尚無可列出的變更'));
     if (row.activity?.length) box.append(node('pre',row.activity.map(item => `${item.title} · ${item.status}`).join('\n')));
     if (row.permission) {
@@ -409,6 +433,119 @@ function renderTeam(team) {
   }
 }
 $('team-add').addEventListener('click', () => { if (!teamBusy && !$('team-add').disabled) addTeamWorker(); if (agentSnapshot) renderTeam(agentSnapshot.team); });
+$('team-history-load').addEventListener('click', async () => {
+  if (!session || session.role !== 'administrator') return;
+  const current = session, version = ++teamHistoryGeneration;
+  $('team-history-list').replaceChildren(); $('team-history-detail').textContent = ''; $('team-history-status').textContent = '正在讀取紀錄。';
+  try {
+    const data = await api('/api/team/history');
+    if (current !== session || version !== teamHistoryGeneration) return;
+    $('team-history-status').textContent = data.teams.length ? '選擇紀錄檢查；未確認工作不會自動重跑。' + (data.truncated ? '僅顯示最近 100 筆。' : '') : '沒有可顯示的紀錄。';
+    for (const id of data.teams) {
+      const button = node('button', id); button.type = 'button';
+      button.addEventListener('click', async () => {
+        const selected = ++teamHistoryGeneration;
+        try {
+          const record = await api('/api/team/history?team_id=' + encodeURIComponent(id));
+          if (current === session && selected === teamHistoryGeneration) { teamResumeSource = id; teamResumeRequest = null; $('team-history-detail').textContent = JSON.stringify(record, null, 2); }
+        } catch (error) {
+          if (current === session && selected === teamHistoryGeneration) $('team-history-status').textContent = error.message;
+        }
+      });
+      $('team-history-list').append(button);
+    }
+  } catch (error) {
+    if (current === session && version === teamHistoryGeneration) $('team-history-status').textContent = error.message;
+  }
+});
+function showResume(result) {
+  const errors = Object.values(result.errors || {});
+  let message;
+  if (result.cleanup_failed) message = '程序清理未確認；請檢查紀錄，勿重新執行。';
+  else if (errors.length) message = errors.join(' ');
+  else if (result.active) message = '續跑進行中；狀態未確認的操作可能仍在執行，請稍後查看，勿重送。';
+  else if (result.status === 'stopped') message = '續跑已關閉。';
+  else if ([result.plan, result.summary, ...(result.attempts || []), ...(result.native_handoffs || []), ...(result.native_attempts || []), ...(result.update_attempts || [])].some(row => row?.status === 'unknown')) message = '有操作結果未確認；請檢查紀錄與保留工作樹，勿自動重送。';
+  else if ((result.blocked || []).length || (result.unfinished_updates || []).length) message = '仍有工作或更新需要檢查；未知結果不會自動重送。';
+  else if (result.summary?.status === 'responded') message = '彙整已回覆；請檢查工作者回報與下方紀錄。';
+  else message = '續跑未確認完成；請檢查下方紀錄，勿重送未知工作。';
+  $('team-resume-status').textContent = message;
+  $('team-resume-detail').textContent = JSON.stringify(result, null, 2);
+}
+$('team-resume-start').addEventListener('click', async () => {
+  if (!session || session.role !== 'administrator' || !teamResumeSource) { $('team-resume-status').textContent = '請先選擇一筆紀錄。'; return; }
+  const current = session, source = teamResumeSource, version = ++teamHistoryGeneration;
+  const text = $('team-resume-workers').value.trim();
+  if (text && !/^\d+(\s*,\s*\d+)*$/.test(text)) { $('team-resume-status').textContent = '請輸入文字工作者編號，例如 1, 2，或留空只彙整。'; return; }
+  const workers = text ? text.split(',').map(x => Number(x.trim()) - 1) : [];
+  if (workers.some(x => x < 0 || x > 5) || new Set(workers).size !== workers.length) { $('team-resume-status').textContent = '工作者編號須為不重複的 1 至 6。'; return; }
+  try {
+    const existing = await api('/api/team/resume/claim?team_id=' + encodeURIComponent(source));
+    if (current !== session || version !== teamHistoryGeneration || source !== teamResumeSource) return;
+    if (existing.claim && JSON.stringify([...workers].sort((a,b)=>a-b)) !== JSON.stringify(existing.claim.worker_indices)) {
+      $('team-resume-status').textContent = '此紀錄已有續跑領取，請輸入相同工作者：' + existing.claim.worker_indices.map(i => i + 1).join(', '); return;
+    }
+    const native = Boolean($('team-resume-native').checked);
+    const replan = Boolean($('team-resume-replan').checked);
+    if (existing.claim && Boolean(existing.claim.allow_native_handoff) !== native) {
+      $('team-resume-status').textContent = '此紀錄已有續跑領取，請使用原本的原生交接模式。'; return;
+    }
+    if (existing.claim && Boolean(existing.claim.allow_replan) !== replan) {
+      $('team-resume-status').textContent = '此紀錄已有續跑領取，請使用原本的重新規劃選擇。'; return;
+    }
+    const request_id = existing.claim?.request_id || teamResumeRequest?.request_id || crypto.randomUUID();
+    teamResumeRequest = {team_id:source, request_id};
+    const result = await api('/api/team/resume', {team_id:source, request_id, workers, allow_unknown_direct:$('team-resume-unknown').checked, allow_native_handoff:native, allow_replan:replan});
+    if (current === session && version === teamHistoryGeneration && source === teamResumeSource) showResume(result);
+  } catch (error) { if (current === session && version === teamHistoryGeneration) $('team-resume-status').textContent = error.message; }
+});
+$('team-resume-handoff').addEventListener('click', async () => {
+  if (!session || session.role !== 'administrator' || !teamResumeRequest) { $('team-resume-status').textContent = '請先以原生交接模式接續紀錄。'; return; }
+  const raw = $('team-resume-native-worker').value.trim(), worker = Number(raw) - 1;
+  if (!raw || !Number.isInteger(worker) || worker < 0 || worker > 5) { $('team-resume-status').textContent = '請輸入 1 至 6 的原生工作者編號。'; return; }
+  const current = session, version = ++teamHistoryGeneration, request = teamResumeRequest;
+  try {
+    const result = await api('/api/team/resume/handoff', {...request, worker});
+    if (current === session && version === teamHistoryGeneration) showResume(result);
+  } catch (error) { if (current === session && version === teamHistoryGeneration) $('team-resume-status').textContent = error.message; }
+});
+$('team-resume-check').addEventListener('click', async () => {
+  if (!session) return;
+  const current = session, version = ++teamHistoryGeneration;
+  try { const result = await api('/api/team/resume'); if (current === session && version === teamHistoryGeneration) { if (result.team_id && result.request_id) teamResumeRequest = {team_id:result.team_id, request_id:result.request_id}; showResume(result); } }
+  catch (error) { if (current === session && version === teamHistoryGeneration) $('team-resume-status').textContent = error.message; }
+});
+$('team-resume-stop').addEventListener('click', async () => {
+  if (!session || !teamResumeRequest) return;
+  const current = session, version = ++teamHistoryGeneration, request = teamResumeRequest;
+  try { const result = await api('/api/team/resume/stop', request); if (current === session && version === teamHistoryGeneration) showResume(result); }
+  catch (error) { if (current === session && version === teamHistoryGeneration) $('team-resume-status').textContent = error.message; }
+});
+$('team-update-send').addEventListener('click', async () => {
+  if (!session || teamBusy || $('team-update-send').disabled) return;
+  const text = $('team-update-text').value.trim(), instance_id = agentSnapshot?.team?.instance_id;
+  if (!text || !instance_id) { teamActionError = '請輸入任務更新。'; renderTeam(agentSnapshot?.team); return; }
+  const rawWorker = $('team-update-worker').value.trim(), worker = rawWorker ? Number(rawWorker) - 1 : null;
+  if (worker !== null && (!Number.isInteger(worker) || worker < 0 || worker > 5)) { teamActionError = '請輸入 1 至 6 的原生工作者編號。'; renderTeam(agentSnapshot?.team); return; }
+  if (!teamPendingUpdate || teamPendingUpdate.instance_id !== instance_id || teamPendingUpdate.text !== text || (teamPendingUpdate.worker ?? null) !== worker)
+    teamPendingUpdate = {instance_id, text, update_id: crypto.randomUUID(), ...(worker === null ? {} : {worker})};
+  const payload = teamPendingUpdate, current = session, requestGeneration = ++teamActionGeneration;
+  const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 15000);
+  teamBusy = true; teamActionError = ''; pauseTeamRefresh(); renderTeam(agentSnapshot?.team);
+  try {
+    const result = await api('/api/team/update', payload, controller.signal);
+    if (current !== session || requestGeneration !== teamActionGeneration || agentSnapshot?.team?.instance_id !== instance_id) return;
+    teamPendingUpdate = null;
+    if ($('team-update-text').value.trim() === text) $('team-update-text').value = '';
+    agentSnapshot.team = result; renderTeam(result);
+  } catch (error) {
+    if (current === session && requestGeneration === teamActionGeneration && agentSnapshot?.team?.instance_id === instance_id)
+      teamActionError = (error.name === 'AbortError' ? '送出逾時' : error.message) + '；若結果未確認，請先查看更新狀態。';
+  } finally {
+    clearTimeout(timeout);
+    if (current === session && requestGeneration === teamActionGeneration) { teamBusy = false; if (agentSnapshot) renderTeam(agentSnapshot.team); refresh(); }
+  }
+});
 $('team-workspace-ref').addEventListener('change', () => {
   teamWorkspace = null; $('team-workspace-ack').checked = false;
   $('team-workspace-source').textContent = '基底已變更；請重新確認來源專案及版本。';

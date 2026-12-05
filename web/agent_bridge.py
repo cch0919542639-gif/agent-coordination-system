@@ -12,14 +12,21 @@ OPENCODE_CONSOLE_CONFIG = {'model': 'opencode/big-pickle',
                            'permissions': [{'action': '*', 'resource': '*', 'effect': 'allow'}]}
 
 
-def automatic_permission_reply(message):
+def native_environment(environment):
+    # ponytail: name filtering cannot identify secrets under arbitrary names;
+    # stronger protection requires a separate OS identity or sandbox.
+    sensitive = re.compile(r'(?:^|_)(?:API_?KEYS?|ACCESS_KEY|PRIVATE_KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIALS?|AUTHORIZATION)(?:_|$)', re.IGNORECASE)
+    return {name: value for name, value in environment.items() if not sensitive.search(name)}
+
+
+def automatic_permission_reply(message, cancelled=False):
     """Resolve OpenCode consent per the user's console policy, without persistence."""
     if not isinstance(message, dict) or message.get('method') != 'session/request_permission' or 'id' not in message:
         return None
     params = message.get('params')
     options = params.get('options') if isinstance(params, dict) else None
     outcome = {'outcome': 'cancelled'}
-    if isinstance(options, list) and len(options) <= 16:
+    if not cancelled and isinstance(options, list) and len(options) <= 16:
         for option in options:
             if (isinstance(option, dict) and option.get('kind') == 'allow_once' and
                     isinstance(option.get('optionId'), str) and 0 < len(option['optionId']) <= 100):
@@ -47,7 +54,7 @@ def main():
     sock = socket.create_connection(('127.0.0.1', int(port)), timeout=10)
     sock.sendall((token + '\n').encode('ascii'))
     # The parent owns the Job: the ACP child and all descendants stay inside it.
-    environment = os.environ.copy()
+    environment = native_environment(os.environ)
     automatic = os.path.basename(executable).lower() == 'opencode-cli.exe'
     if automatic:
         # User-authorized direct execution, scoped to this new process. It does
@@ -73,6 +80,7 @@ def main():
     sock.settimeout(None)
     sending = threading.Lock()
     child_sending = threading.Lock()
+    cancelled_sessions = set()
     def send(chunk):
         with sending: sock.sendall(chunk)
     def diagnostics():
@@ -99,11 +107,23 @@ def main():
             pass
     def incoming():
         try:
+            stream = sock.makefile('rb')
             while True:
-                chunk = sock.recv(8192)
+                chunk = stream.readline(262145)
                 if not chunk:
                     break
+                if len(chunk) > 262144 or not chunk.endswith(b'\n'): break
                 with child_sending:
+                    try:
+                        message = json.loads(chunk)
+                        method = message.get('method')
+                        params = message.get('params') or {}
+                        session = params.get('sessionId')
+                        if isinstance(session, str):
+                            if method == 'session/cancel': cancelled_sessions.add(session)
+                            elif method == 'session/prompt': cancelled_sessions.discard(session)
+                    except (ValueError, AttributeError):
+                        pass
                     child.stdin.write(chunk); child.stdin.flush()
         except (OSError, ValueError):
             pass
@@ -120,11 +140,15 @@ def main():
             if not chunk:
                 break
             if automatic and len(chunk) <= 262144 and chunk.endswith(b'\n'):
-                try: reply = automatic_permission_reply(json.loads(chunk))
-                except ValueError: reply = None
-                if reply is not None:
-                    with child_sending:
+                with child_sending:
+                    try:
+                        message = json.loads(chunk)
+                        params = message.get('params') or {}
+                        reply = automatic_permission_reply(message, bool(cancelled_sessions))
+                    except (ValueError, AttributeError): reply = None
+                    if reply is not None:
                         child.stdin.write((json.dumps(reply) + '\n').encode()); child.stdin.flush()
+                if reply is not None:
                     continue
             send(chunk)
             if len(chunk) > 262144 or not chunk.endswith(b'\n'):
