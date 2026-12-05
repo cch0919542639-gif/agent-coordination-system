@@ -63,7 +63,7 @@ def test_saved_keys_are_used_only_for_matching_direct_and_team_routes(console, m
         def snapshot(self): return {'phase':'starting'}
         def close(self): pass
     class Team:
-        def __init__(self, root, task, configs): captured.extend(configs); self.instance_id='fixture'
+        def __init__(self, root, task, configs, **kwargs): captured.extend(configs); self.instance_id='fixture'
         def snapshot(self): return {'phase':'done', 'instance_id':self.instance_id}
         def close(self): pass
     monkeypatch.setattr(api, 'AgentSession', Agent)

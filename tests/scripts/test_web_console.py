@@ -48,6 +48,21 @@ def console(system, tmp_path):
     auth.write_text(json.dumps(dict(schema_version=1, users=[dict(username=role, role=role,
         token_sha256=hashlib.sha256(token.encode()).hexdigest()) for role, token in tokens.items()])))
     app = Console(p, auth); server = Server(app)
+    # Each test console gets a separate synthetic per-user fence store.
+    # Production obtains its path from the Windows account, not the fixture.
+    def synthetic_global_fence():
+        from web.team_recovery_store import TeamRecoveryStore
+        root = tmp_path / 'test-global-fence'
+        root.mkdir(exist_ok=True)
+        return TeamRecoveryStore(root, lambda *args, **kwargs: None)
+    app.global_fence_factory = synthetic_global_fence
+    def synthetic_recovery(create):
+        from web.team_recovery_store import TeamRecoveryStore
+        root = tmp_path / 'test-local-recovery'
+        if not create and not root.exists(): return None
+        root.mkdir(exist_ok=True)
+        return TeamRecoveryStore(root, lambda *args, **kwargs: None)
+    app.recovery_factory = synthetic_recovery
     thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
     thread.start()
     yield dict(p=p, db=db, clock=clock, app=app, server=server, tokens=tokens, auth=auth)
