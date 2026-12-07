@@ -36,6 +36,15 @@ accepted decision. Independent review is pending.
 - `git diff --check` flagged trailing whitespace in the original pytest log;
   the complete log is retained losslessly as gzip, after which the staged diff
   check passed.
+- Follow-up using a test-only synthetic healthy resource sample on Linux:
+  `test_parallel_runtime.py -k 'not native_competing_admissions'` reported
+  **22 passed, 3 failed, 1 deselected**. The remaining failures exercise the
+  native mock launcher, which explicitly refuses non-Windows platforms. Two
+  tests then expected effects of a launch that had already been refused. The
+  adapter and complete output are retained under
+  `coordination/evidence/review-decision-validation-01/` as
+  `linux_resource_test_plugin.py` and `linux-synthetic-resource-tests.log.gz`.
+  This substitution tests neither real resource sampling nor Windows Jobs.
 
 ## Known Residual Risks
 

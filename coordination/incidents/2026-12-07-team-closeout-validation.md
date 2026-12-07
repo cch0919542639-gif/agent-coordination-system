@@ -91,3 +91,14 @@ use that marker without creating acceptance. Focused validation passed 50
 tests and the board validator passed. An expanded Linux run had 18 failures
 associated with the Windows-only native resource sampling boundary and is
 retained in the task's delivery evidence; independent review remains pending.
+
+## Resource sample follow-up (2026-12-08 Asia/Taipei)
+
+A test-only synthetic healthy resource sample allowed 22 parallel-runtime
+checks to pass on Linux; three native mock launcher checks failed and the
+competing-process case was deselected. The launcher explicitly requires a
+Windows Job and refuses execution on Linux. Two of the failures expected
+side effects from a launch that the platform check had refused. The test
+adapter and full output are retained with the review-decision-validation-01
+evidence. This isolates a further platform boundary but does not validate
+actual resource sampling, Windows Job behavior or all previous failures.

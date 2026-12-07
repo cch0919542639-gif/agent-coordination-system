@@ -692,3 +692,10 @@ preserved in `coordination/evidence/review-decision-validation-01/`. The runtime
 dependency test confirms a historical note cannot substitute for acceptance.
 Independent review and Windows-native verification remain pending; see the
 delivery report and closeout incident for limits.
+
+Follow-up on 2026-12-08 Asia/Taipei: a synthetic healthy resource sample on
+Linux yielded 22 passed, 3 failed and 1 deselected in the parallel runtime
+suite. The remaining three test the Windows-only native mock launcher; the
+substitution does not verify real resource sampling or Windows Jobs. The test
+adapter and complete output are retained in the validation task's evidence.
+GitHub PR #23 remains draft with no recorded independent review or CI status.
