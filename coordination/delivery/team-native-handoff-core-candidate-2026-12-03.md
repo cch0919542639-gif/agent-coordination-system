@@ -1,5 +1,30 @@
 # Native handoff and recovery core candidate
 
+This index was added during document normalization. The dated candidate claims below are historical, not current release or task-acceptance status.
+
+- Task ID: team-supervision-03
+- Phase: agent-control-center
+- Agent: historical author not recorded here
+- Status: historical candidate evidence; see current task board
+
+## Acceptance Criteria Coverage
+
+See the historical candidate scope and limitations below; this report does not itself establish complete task acceptance.
+
+## Changed Files
+
+The original report does not provide a complete per-file manifest. Inspect the associated candidate commit and task scope before relying on file-level provenance.
+
+## Validation Steps Performed
+
+See the original narrative below for reported tests, live checks, and their limitations.
+
+## Known Residual Risks
+
+See the original narrative below; later progress records may supersede historical implementation status without erasing earlier limits.
+
+## Historical delivery
+
 Native handoff can prepare a separate worktree only when the original owned
 AgentSession is supplied and its cleanup is confirmed. A durable intent is
 written before preparation; receipt records the target, and failed or unknown

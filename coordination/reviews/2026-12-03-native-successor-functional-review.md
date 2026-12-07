@@ -1,5 +1,40 @@
 # Native successor candidate: independent functional review
 
+This index was added during document normalization; it does not create a task acceptance or change the historical review below.
+
+- Review ID: 2026-12-03-native-successor-functional-review
+- Task ID: team-supervision-03
+- Phase: agent-control-center
+- Reviewer: independent reviewer; identity not recorded here
+  - Decision: limited functional review only; no task-board decision recorded in this document
+- Reviewed At: 2026-12-03
+
+## Summary
+
+The dated review narrative below is authoritative for the reviewed candidate and its limits.
+
+## Findings
+
+See the original findings and rechecks below.
+
+## Required Changes
+
+See the original findings and any remaining limitations below; this index adds no new review decision.
+
+## Scope Compliance
+
+The review scope is limited to the candidate and checks described below; it does not establish task-wide acceptance.
+
+## Validation Check
+
+See the original review narrative below for test results, omissions, and timing.
+
+## Accepted Artifacts
+
+No task-level acceptance is recorded by this index. The artifacts examined are identified in the historical narrative below.
+
+## Historical review
+
 Reviewed the candidate recovery core and controller with synthetic executors
 and test data. This is a functional review, not an isolation or security
 review, and no real provider or native agent was launched.

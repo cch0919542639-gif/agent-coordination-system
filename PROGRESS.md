@@ -617,3 +617,58 @@ signature. The wrapper was updated to forward the existing `edit` argument;
 no production logic was changed. The related handoff, tracked-file and durable
 stop-evidence regression then passed 32 tests. The earlier failed result is
 retained here and is not represented as a clean full-suite pass.
+
+## Team closeout validation on Linux (2026-12-07)
+
+At checkout `e7600df`, Git history includes recovery commit `ebdaddf`. The
+coordination validator reported 235 existing format findings across 24 files;
+no task card was accepted or moved. A separate Linux virtual environment ran
+22 related test files: 102 passed, 62 skipped, 61 failed. Windows-only leases
+and native handoff explain some failures, including 503 fence refusals, but
+the remaining failures were not individually resolved. This is not a clean
+regression or Windows validation. `node --check web/static/app.js` passed.
+See `coordination/incidents/2026-12-07-team-closeout-validation.md` for the
+blockers and local log locations. No live provider, credential or native agent
+was used. The test command was:
+
+```sh
+python -m pytest -q --basetemp=/tmp/coord-validation-pytest \
+  tests/scripts/test_auto_handoff_1205.py tests/scripts/test_console_credentials.py \
+  tests/scripts/test_console_monitor.py tests/scripts/test_direct_model.py \
+  tests/scripts/test_model_team.py tests/scripts/test_model_team_ui_review.py \
+  tests/scripts/test_team_live_review.py tests/scripts/test_team_native.py \
+  tests/scripts/test_team_native_handoff.py tests/scripts/test_team_native_successor.py \
+  tests/scripts/test_team_native_update.py tests/scripts/test_team_recovery_independent.py \
+  tests/scripts/test_team_recovery_integration.py tests/scripts/test_team_recovery_store.py \
+  tests/scripts/test_team_resume.py tests/scripts/test_team_resume_api.py \
+  tests/scripts/test_team_resume_runner.py tests/scripts/test_team_supervision.py \
+  tests/scripts/test_team_handoff_api.py tests/scripts/test_native_handoff_independent.py \
+  tests/scripts/test_handoff_tracked_functional_review.py \
+  tests/scripts/test_direct_cleanup_independent_1204.py
+```
+
+## Coordination document and review evidence reconciliation (2026-12-07)
+
+Normalized 24 existing coordination documents, preserving historical narratives
+and task states; `python scripts/orchestrate.py validate` now passes. A seven-task
+evidence inventory is in `coordination/delivery/team-closeout-evidence-2026-12-07.md`.
+No task was accepted or moved. The historic review indexes explicitly do not
+create formal task decisions.
+
+On Linux with the explicitly loaded synthetic POSIX lease and AES-GCM test
+adapter in `coordination/evidence/team-closeout-2026-12-07/posix_test_plugin.py`,
+two separate pytest runs reported 91 passed, 8 skipped and 31 passed, 53 skipped.
+The first used `test_model_team.py`, `test_model_team_ui_review.py`,
+`test_team_live_review.py`, `test_team_supervision.py`,
+`test_console_credentials.py`, `test_direct_model.py`, `test_auto_handoff_1205.py`,
+`test_team_resume_runner.py`, and `test_team_handoff_api.py`. The second used
+`test_team_recovery_independent.py`, `test_team_recovery_integration.py`,
+`test_team_recovery_store.py`, `test_team_resume.py`, `test_team_resume_api.py`,
+`test_team_native_successor.py`, `test_direct_cleanup_independent_1204.py`, and
+`test_console_monitor.py`; all paths are under `tests/scripts/`. Use
+`PYTHONPATH=coordination/evidence/team-closeout-2026-12-07 python -m pytest -q
+-p posix_test_plugin` with those paths and a fresh external `--basetemp`.
+These substitutions do not verify Windows locking, DPAPI, Credential Manager,
+native handle operations or OS isolation. The prior unmodified-platform run
+and the initial incomplete substitution run remain documented in the incident
+and delivery report; neither was a clean run. No real agent or provider was used.

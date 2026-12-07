@@ -1,5 +1,30 @@
 # Native auto-handoff candidate: cross-restart validation
 
+This index was added during document normalization. The dated candidate claims below are historical, not current release or task-acceptance status.
+
+- Task ID: team-supervision-03
+- Phase: agent-control-center
+- Agent: historical author not recorded here
+- Status: historical candidate evidence; see current task board
+
+## Acceptance Criteria Coverage
+
+See the historical candidate scope and limitations below; this report does not itself establish complete task acceptance.
+
+## Changed Files
+
+The original report does not provide a complete per-file manifest. Inspect the associated candidate commit and task scope before relying on file-level provenance.
+
+## Validation Steps Performed
+
+See the original narrative below for reported tests, live checks, and their limitations.
+
+## Known Residual Risks
+
+See the original narrative below; later progress records may supersede historical implementation status without erasing earlier limits.
+
+## Historical delivery
+
 Task: `team-supervision-03`. Candidate base: `f9b05b1e8c8909fbe148f75fba311800173805ce`.
 
 The candidate adds explicitly acknowledged replanning, durable native stop

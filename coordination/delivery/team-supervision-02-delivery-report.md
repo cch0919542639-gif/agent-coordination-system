@@ -1,5 +1,30 @@
 # Team supervision candidate
 
+This index was added during document normalization. The dated candidate claims below are historical, not current release or task-acceptance status.
+
+- Task ID: team-supervision-02
+- Phase: agent-control-center
+- Agent: historical author not recorded here
+- Status: historical candidate evidence; see current task board
+
+## Acceptance Criteria Coverage
+
+See the historical candidate scope and limitations below; this report does not itself establish complete task acceptance.
+
+## Changed Files
+
+The original report does not provide a complete per-file manifest. Inspect the associated candidate commit and task scope before relying on file-level provenance.
+
+## Validation Steps Performed
+
+See the original narrative below for reported tests, live checks, and their limitations.
+
+## Known Residual Risks
+
+See the original narrative below; later progress records may supersede historical implementation status without erasing earlier limits.
+
+## Historical delivery
+
 Authenticated team updates are queued with idempotent request IDs and visible
 states. After initial work, the planner may assign each update to a ready direct
 text model. Original assignment results and update responses are kept separately.
