@@ -1,0 +1,70 @@
+"""Review validation distinguishes historical notes from task decisions."""
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / "scripts"), str(ROOT / "tests/scripts")]
+from validate_coordination_files import REVIEW_REQUIRED_LABELS, validate_review_file
+from coordination_runtime.state_controller import StateError
+from test_parallel_runtime import card, system
+
+
+def review(tmp_path, metadata, body=""):
+    path = tmp_path / "review.md"
+    labels = sorted(label for label in REVIEW_REQUIRED_LABELS if label != "- Decision:")
+    header = "\n".join(label + " example" for label in labels if label.startswith("- "))
+    sections = "\n".join(label + "\nEvidence." for label in labels if label.startswith("## "))
+    path.write_text("# Review\n" + header + "\n" + metadata + "\n" + sections + "\n" + body, encoding="utf-8")
+    return validate_review_file(path)
+
+
+@pytest.mark.parametrize("decision", ["accepted", "needs_fix", "reassign", "rejected"])
+def test_formal_decision_is_valid(tmp_path, decision):
+    assert review(tmp_path, "- Decision: " + decision) == []
+
+
+@pytest.mark.parametrize("metadata", [
+    "",
+    "  - Decision: accepted",
+    "- Decision: unknown",
+    "- Decision: Accepted",
+    "- Decision: accepted ",
+    "- Decision:\taccepted",
+    "- Decision: accepted\n- Decision: rejected",
+    "- Review Type: unknown\n- Decision: accepted",
+    "- Review Type: historical-functional\n- Review Type: historical-functional",
+    "- Review Type: historical-functional\n- Decision: accepted",
+])
+def test_bad_or_conflicting_metadata_is_refused(tmp_path, metadata):
+    assert review(tmp_path, metadata)
+
+
+def test_explicit_historical_note_has_no_formal_decision(tmp_path):
+    assert review(tmp_path, "- Review Type: historical-functional\n- Historical Result: limited review") == []
+
+
+def test_decision_after_metadata_does_not_authorize_formal_review(tmp_path):
+    assert review(tmp_path, "", "- Decision: accepted")
+
+
+def test_extra_decision_after_metadata_is_rejected(tmp_path):
+    assert review(tmp_path, "- Decision: accepted", "- Decision: rejected")
+
+
+def test_misplaced_historical_type_is_rejected(tmp_path):
+    assert review(tmp_path, "- Decision: accepted", "- Review Type: historical-functional")
+
+
+def test_historical_review_cannot_satisfy_runtime_dependency(system):
+    controller, _, _ = system
+    dependency = controller.root / "coordination/task-board/done/dep.md"
+    dependency.write_bytes(card("dep").replace(b"status: READY", b"status: DONE"))
+    record = controller.root / "coordination/reviews/review-dep.md"
+    record.write_text("# Review\n- Task ID: dep\n- Review Type: historical-functional\n"
+                      "- Historical Result: no task decision\n")
+    with pytest.raises(StateError, match="not accepted"):
+        controller._dependencies({"dependencies": ["dep"]}, "task-a")
+    record.write_text("# Review\n- Task ID: dep\n- Decision: accepted\n")
+    assert controller._dependencies({"dependencies": ["dep"]}, "task-a") == ["dep"]

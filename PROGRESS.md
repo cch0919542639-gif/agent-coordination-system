@@ -678,3 +678,17 @@ descriptive decision labels without checking a top-level decision. The nine
 historical indexes contain no formal task decision; validator success is not
 evidence of one. The issue and scoped next action are recorded in the 2026-12-07
 team-closeout incident. No task state was changed.
+
+## Review decision validator repair (2026-12-07)
+
+`review-decision-validation-01` is submitted for independent review. The
+validator requires one canonical top-level formal decision, recognizes explicitly
+marked historical functional notes without task decisions, and rejects duplicate,
+misplaced, invalid and contradictory metadata. Nine historical notes use the
+marker; no pending task was accepted. Focused validator/profile checks passed
+50 tests and board validation passed. An expanded Linux suite reported 57 passed,
+18 failed; the resource sampler is Windows-only and the original output is
+preserved in `coordination/evidence/review-decision-validation-01/`. The runtime
+dependency test confirms a historical note cannot substitute for acceptance.
+Independent review and Windows-native verification remain pending; see the
+delivery report and closeout incident for limits.

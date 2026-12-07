@@ -82,3 +82,12 @@ or inferred. The validator code is outside the active supervision task's allowed
 scope; a separately scoped validator change should define how to distinguish
 historical functional review notes from formal decision records, add tests for
 both, and avoid manufacturing or weakening review decisions.
+
+## Validator repair submitted for independent review (2026-12-07)
+
+Task `review-decision-validation-01` introduces an explicit historical note
+type and requires a single canonical top-level formal decision. Nine indexes
+use that marker without creating acceptance. Focused validation passed 50
+tests and the board validator passed. An expanded Linux run had 18 failures
+associated with the Windows-only native resource sampling boundary and is
+retained in the task's delivery evidence; independent review remains pending.

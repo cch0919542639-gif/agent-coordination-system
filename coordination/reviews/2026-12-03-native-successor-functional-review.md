@@ -6,7 +6,8 @@ This index was added during document normalization; it does not create a task ac
 - Task ID: team-supervision-03
 - Phase: agent-control-center
 - Reviewer: independent reviewer; identity not recorded here
-  - Decision: limited functional review only; no task-board decision recorded in this document
+- Review Type: historical-functional
+- Historical Result: limited functional review only; no task-board decision recorded in this document
 - Reviewed At: 2026-12-03
 
 ## Summary

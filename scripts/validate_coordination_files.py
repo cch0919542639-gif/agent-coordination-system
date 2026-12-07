@@ -336,19 +336,27 @@ def validate_review_file(path: Path) -> list[ValidationError]:
     errors: list[ValidationError] = []
     text = read_text(path)
     errors.extend(
-        ValidationError(path, f"missing label `{label}`") for label in has_all_labels(text, REVIEW_REQUIRED_LABELS)
+        ValidationError(path, f"missing label `{label}`")
+        for label in has_all_labels(text, REVIEW_REQUIRED_LABELS - {"- Decision:"})
     )
 
-    decision_match = re.search(r"^- Decision:\s*(.+)$", text, re.MULTILINE)
-    if decision_match:
-        decision_value = decision_match.group(1).strip()
-        if decision_value.lower() not in VALID_REVIEW_DECISIONS:
-            errors.append(
-                ValidationError(
-                    path,
-                    f"invalid decision value `{decision_value}`; must be one of {sorted(VALID_REVIEW_DECISIONS)}",
-                )
-            )
+    # Only top-level metadata before the first section can be a review decision.
+    # Historical functional notes have no task-level decision and must declare
+    # that fact explicitly; they cannot be used as formal acceptance records.
+    prefix = text.partition("\n## ")[0]
+    types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", text, re.MULTILINE)
+    decisions = re.findall(r"^- Decision:[^\r\n]*", text, re.MULTILINE)
+    prefix_types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", prefix, re.MULTILINE)
+    prefix_decisions = re.findall(r"^- Decision:[^\r\n]*", prefix, re.MULTILINE)
+    if len(types) > 1 or types != prefix_types or (types and types[0] != "historical-functional"):
+        errors.append(ValidationError(path, "invalid or misplaced review type"))
+    if types == ["historical-functional"]:
+        if decisions:
+            errors.append(ValidationError(path, "historical functional review cannot contain a formal decision"))
+    elif len(decisions) != 1 or decisions != prefix_decisions:
+        errors.append(ValidationError(path, "formal review requires exactly one top-level decision in its metadata"))
+    elif decisions[0] not in {f"- Decision: {value}" for value in VALID_REVIEW_DECISIONS}:
+        errors.append(ValidationError(path, f"invalid decision line `{decisions[0]}`; use a canonical decision: {sorted(VALID_REVIEW_DECISIONS)}"))
 
     return errors
 
