@@ -672,3 +672,9 @@ These substitutions do not verify Windows locking, DPAPI, Credential Manager,
 native handle operations or OS isolation. The prior unmodified-platform run
 and the initial incomplete substitution run remain documented in the incident
 and delivery report; neither was a clean run. No real agent or provider was used.
+
+Follow-up: the validator's review-label substring check accepts indented
+descriptive decision labels without checking a top-level decision. The nine
+historical indexes contain no formal task decision; validator success is not
+evidence of one. The issue and scoped next action are recorded in the 2026-12-07
+team-closeout incident. No task state was changed.

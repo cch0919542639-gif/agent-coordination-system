@@ -14,6 +14,14 @@ historical reports describe status at their own dates and are not evidence that
 the same candidate is still unmerged. All listed commits are ancestors of the
 current checkout `e7600df`.
 
+Follow-up: the validator checks for the `- Decision:` label as a substring but
+validates its value only when the label starts at the beginning of a line. The
+nine normalized historical review indexes deliberately indent their descriptive
+non-decision so they do not create task acceptance. Consequently, a passing
+validator does not establish a formal decision in these records and does not
+validate those descriptive values. This is a validator gap, not evidence of
+review acceptance; see the incident for a reproducible example.
+
 | Task | Evidence and current integration | Remaining qualification |
 | --- | --- | --- |
 | multi-provider-direct-model-01 | Delivery reports 138 passed, one skipped and 52 independent checks; implementation and review fixes in `03a0dab`, `4bc4860`. | Real DeepSeek, Agnes and custom endpoint calls were not established by that report; independent results are summarized in the delivery, not a separately identified review report. |

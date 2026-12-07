@@ -64,3 +64,21 @@ run remains recorded above. These replacements are not Windows validation;
 see `coordination/delivery/team-closeout-evidence-2026-12-07.md` for scope,
 the initial partial-replacement failure, and remaining limitations. This incident
 stays open for unverified platform-specific and review-gate concerns.
+
+## Review decision validation gap (2026-12-07)
+
+The normalization indexes explicitly identify nine historical reviews as
+limited functional reviews without a task-board decision. Their descriptive
+`- Decision:` labels are indented so they cannot be mistaken for a formal
+top-level acceptance. `validate_review_file` detects that substring as a
+required label but its decision value check only runs on a top-level line.
+For `coordination/reviews/review-team-base-summary-01.md`, invoking
+`validate_review_file` reports zero findings even though there is no top-level
+decision. A subsequent check initially failed to import `profile_resolver`
+without the `scripts` directory on `PYTHONPATH`; with `PYTHONPATH=scripts` the
+result above was reproduced. The board validator pass therefore does not prove
+these nine reports contain a formal decision. No formal acceptance was created
+or inferred. The validator code is outside the active supervision task's allowed
+scope; a separately scoped validator change should define how to distinguish
+historical functional review notes from formal decision records, add tests for
+both, and avoid manufacturing or weakening review decisions.
