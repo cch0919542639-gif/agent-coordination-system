@@ -50,8 +50,12 @@ accepted decision. Independent review is pending.
 
 The change modifies a shared validator and requires independent review. Native
 Windows runtime tests, OS confinement and credential isolation were not verified.
-The seven previously pending task decisions were not made or changed. The
-historic note marker does not authorize a task or satisfy an accepted dependency.
+The seven previously pending task decisions were not made or changed. A valid
+historical note has no formal decision. The parallel runtime independently parses
+dependency reviews without invoking this validator: it can accept an invalid
+record containing both the historical marker and a top-level accepted decision
+when the task is already DONE. That existing out-of-scope path needs separate
+repair; validator success is not enforcement at every runtime entry point.
 
 ## Windows continuation (2026-12-09)
 
@@ -61,7 +65,8 @@ indented accepted decision could therefore pass the original validator and be
 mistaken for acceptance. The validator now rejects that literal in historical
 notes. A regression exercises the actual local-loop acceptance path and verifies
 that bypassing validation reproduces the false acceptance. No task decision was
-created. Independent review of the updated candidate remains pending.
+created. Subsequent independent review findings and disposition are recorded in
+`coordination/reviews/review-review-decision-validation-01.md`.
 
 The first Windows pytest attempt failed during fixture setup because the default
 `pytest-of-angel` temporary directory denied access; using fresh dedicated
@@ -77,3 +82,12 @@ plugins. This is not evidence of live providers, OS confinement or credential
 isolation. The initial added substring test failed because its synthetic file
 ended without a newline; the guard was broadened and the test subsequently
 passed. The failed attempt is not counted as a clean run.
+
+Independent review found that indented accepted text could also fool the local
+loop when a formal decision is rejected, needs_fix or reassign; it also found
+ATX and Setext headings were not fully recognized as section boundaries. The
+validator now rejects the ambiguous text and recognizes those headings before
+metadata decisions. The final code at 2312c9d passed 84 Windows validator,
+profile and local-loop tests; independent reviewer re-ran 30 focused tests and
+accepted the validator scope. Coordination validation passed. The independent
+reviewer reproduced the separate parallel-runtime limitation described above.

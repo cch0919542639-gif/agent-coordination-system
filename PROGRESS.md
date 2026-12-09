@@ -9,7 +9,17 @@ review-decision suite including the integration regression passed 21 tests.
 The 22-file Windows team/recovery/handoff/console regression passed 224 tests
 with one skip, without synthetic Linux platform substitutes. Live providers,
 OS confinement and credential isolation remain unverified. The task remains in
-REVIEW and independent review is pending.
+REVIEW; the later independent review outcome is recorded below.
+
+Independent review found and reproduced an additional false-acceptance case in
+non-accepted formal reviews and a Markdown section-boundary gap. Repairs passed
+84 Windows validator/profile/local-loop tests and board validation at 2312c9d.
+The independent reviewer re-ran 30 focused tests and accepted the validator
+scope after ATX and Setext section-boundary repairs. The reviewer
+also reproduced an existing parallel-runtime bypass: an invalid historical review
+with a top-level accepted decision can satisfy a DONE dependency because that
+runtime does not invoke the validator. That path is outside this task's runtime
+scope and requires separate repair; the validator does not enforce it.
 
 ## OpenCode workspace deviation investigation (2026-11-30)
 
