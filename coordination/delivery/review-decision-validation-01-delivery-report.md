@@ -91,3 +91,11 @@ metadata decisions. The final code at 2312c9d passed 84 Windows validator,
 profile and local-loop tests; independent reviewer re-ran 30 focused tests and
 accepted the validator scope. Coordination validation passed. The independent
 reviewer reproduced the separate parallel-runtime limitation described above.
+
+## Parallel-runtime follow-up (2026-12-09)
+
+The user subsequently authorized repair of the parallel-runtime bypass. The
+guard and its independent review are documented in
+`coordination/delivery/parallel-runtime-review-guard-2026-12-09.md` and
+`coordination/reviews/review-parallel-runtime-review-guard-2026-12-09.md`.
+The earlier limitation above records the review state before that repair.

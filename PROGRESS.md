@@ -1,3 +1,16 @@
+## PR #23 parallel dependency repair (2026-12-09)
+
+At the user's direction, parallel runtime now checks the same review metadata
+rules and section boundary as the board validator, against the bytes already
+read by the board. A contradictory historical and accepted record cannot admit
+a dependent task. Code commit 9e7f174 passed 119 Windows validator, profile,
+local-loop and parallel-runtime tests; a separate 12-test dependency run covered
+the additional admission regression. The independent reviewer accepted the fix,
+with 12 focused tests passed and 53 deselected, board validation and diff checks.
+The reviewer found and rechecked stdlib-only imports and section-boundary fixes.
+No real provider, live service or operating-system isolation was tested. The
+original task card remains in REVIEW.
+
 ## PR #23 Windows continuation (2026-12-09)
 
 On the PR head, native Windows validation exposed an interaction between
