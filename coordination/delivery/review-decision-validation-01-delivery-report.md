@@ -99,3 +99,14 @@ guard and its independent review are documented in
 `coordination/delivery/parallel-runtime-review-guard-2026-12-09.md` and
 `coordination/reviews/review-parallel-runtime-review-guard-2026-12-09.md`.
 The earlier limitation above records the review state before that repair.
+
+## Task closure (2026-12-09)
+
+The orchestrator completed `review-decision-validation-01` after the independent
+accepted reviews of the validator and user-authorized parallel-runtime repair.
+The formal decision, historical-note distinction, malformed and contradictory
+metadata, historical record preservation, focused tests and board validation
+were checked against the task's five acceptance criteria. The card is now DONE.
+Provider execution, OS confinement and credential isolation were not part of
+this validation. GitHub reported no check runs or status contexts on the tested
+pre-closure head; no CI success is inferred. The PR remains unmerged.

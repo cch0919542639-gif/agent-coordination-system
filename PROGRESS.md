@@ -1,3 +1,14 @@
+## PR #23 task closure (2026-12-09)
+
+`review-decision-validation-01` is accepted and moved from REVIEW to DONE after
+the independent validator and parallel-runtime reviews. The original review
+criteria and the user-authorized runtime follow-up are covered by the recorded
+Windows regressions and review reports. The task closure changes coordination
+records only. As of the pre-closure PR head de6ff80, GitHub reports no check
+runs or commit status contexts; absence of CI is not a CI pass. Live providers,
+OS confinement and credential isolation remain unverified. The PR remains
+unmerged; its final GitHub state is authoritative for publication status.
+
 ## PR #23 parallel dependency repair (2026-12-09)
 
 At the user's direction, parallel runtime now checks the same review metadata

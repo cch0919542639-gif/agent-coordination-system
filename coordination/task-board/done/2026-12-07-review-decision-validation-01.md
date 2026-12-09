@@ -1,7 +1,7 @@
 ---
 task_id: review-decision-validation-01
 phase: agent-control-center
-status: REVIEW
+status: DONE
 owner: ORCHESTRATOR
 reviewer: INDEPENDENT
 priority: high
