@@ -13,7 +13,7 @@ from .state_controller import StateController, StateError, _id, _integer
 from .board_projection import BoardProjector, _sha
 from .parallel_policy import scopes, identifiers, path_key, overlap
 from .workspace import WorkspaceManager, META, digest, path_digest, read_small
-from coordination_common import parallel_marker
+from coordination_common import parallel_marker, review_metadata_errors, review_metadata_prefix
 from .resource_guard import preflight, require_resources
 
 
@@ -159,7 +159,9 @@ class ParallelController:
             review=self.board._path(Path("coordination/reviews")/("review-"+value+".md"))
             raw=self.board._read(review)
             if raw is None:raise StateError("Dependency acceptance record missing.")
-            prefix=raw.decode("utf-8").replace("\r\n","\n").partition("\n## ")[0]
+            text=raw.decode("utf-8").replace("\r\n","\n").replace("\r","\n")
+            if review_metadata_errors(text):raise StateError("Dependency review metadata is invalid.")
+            prefix=review_metadata_prefix(text)
             task_ids=re.findall(r"^- Task ID: (.+)$",prefix,re.M)
             decisions=re.findall(r"^- Decision: (.+)$",prefix,re.M)
             if task_ids!=[value] or decisions!=["accepted"]:raise StateError("Dependency review is not accepted for this task.")

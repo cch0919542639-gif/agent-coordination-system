@@ -16,6 +16,35 @@ REVIEWS_DIR = COORDINATION_DIR / "reviews"
 ACTIVE_STATES = ("ready", "in_progress", "review", "blocked")
 
 
+def review_metadata_prefix(text: str) -> str:
+    first_line, separator, rest = text.partition("\n")
+    return first_line + separator + re.split(
+        r"(?m)^(?: {0,3}#{1,6}(?:[ \t]+|$)|[^\n]+\n {0,3}(?:=+|-+)[ \t]*$)",
+        rest, maxsplit=1,
+    )[0]
+
+
+def review_metadata_errors(text: str) -> list[str]:
+    prefix = review_metadata_prefix(text)
+    types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", text, re.MULTILINE)
+    decisions = re.findall(r"^- Decision:[^\r\n]*", text, re.MULTILINE)
+    prefix_types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", prefix, re.MULTILINE)
+    prefix_decisions = re.findall(r"^- Decision:[^\r\n]*", prefix, re.MULTILINE)
+    errors = []
+    if len(types) > 1 or types != prefix_types or (types and types[0] != "historical-functional"):
+        errors.append("invalid or misplaced review type")
+    if types == ["historical-functional"]:
+        if decisions or "- Decision: accepted" in text:
+            errors.append("historical functional review cannot contain a formal decision")
+    elif len(decisions) != 1 or decisions != prefix_decisions:
+        errors.append("formal review requires exactly one top-level decision in its metadata")
+    elif decisions[0] not in {f"- Decision: {value}" for value in ("accepted", "needs_fix", "reassign", "rejected")}:
+        errors.append(f"invalid decision line `{decisions[0]}`; use a canonical decision")
+    elif decisions[0] != "- Decision: accepted" and "- Decision: accepted\n" in text:
+        errors.append("non-accepted review contains an ambiguous accepted decision")
+    return errors
+
+
 def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 

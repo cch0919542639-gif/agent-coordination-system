@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from profile_resolver import load_profile, ProfileError
+from coordination_common import review_metadata_errors
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -339,34 +340,11 @@ def validate_review_file(path: Path) -> list[ValidationError]:
         ValidationError(path, f"missing label `{label}`")
         for label in has_all_labels(text, REVIEW_REQUIRED_LABELS - {"- Decision:"})
     )
+    return errors + validate_review_metadata(text, path)
 
-    # Only top-level metadata before the first section can be a review decision.
-    # Historical functional notes have no task-level decision and must declare
-    # that fact explicitly; they cannot be used as formal acceptance records.
-    first_line, separator, rest = text.partition("\n")
-    prefix = first_line + separator + re.split(
-        r"(?m)^(?: {0,3}#{1,6}(?:[ \t]+|$)|[^\n]+\n {0,3}(?:=+|-+)[ \t]*$)",
-        rest, maxsplit=1,
-    )[0]
-    types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", text, re.MULTILINE)
-    decisions = re.findall(r"^- Decision:[^\r\n]*", text, re.MULTILINE)
-    prefix_types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", prefix, re.MULTILINE)
-    prefix_decisions = re.findall(r"^- Decision:[^\r\n]*", prefix, re.MULTILINE)
-    if len(types) > 1 or types != prefix_types or (types and types[0] != "historical-functional"):
-        errors.append(ValidationError(path, "invalid or misplaced review type"))
-    if types == ["historical-functional"]:
-        # local_agent_loop.accepted also searches for this literal anywhere in
-        # the document, including indented prose. Do not authorize such notes.
-        if decisions or "- Decision: accepted" in text:
-            errors.append(ValidationError(path, "historical functional review cannot contain a formal decision"))
-    elif len(decisions) != 1 or decisions != prefix_decisions:
-        errors.append(ValidationError(path, "formal review requires exactly one top-level decision in its metadata"))
-    elif decisions[0] not in {f"- Decision: {value}" for value in VALID_REVIEW_DECISIONS}:
-        errors.append(ValidationError(path, f"invalid decision line `{decisions[0]}`; use a canonical decision: {sorted(VALID_REVIEW_DECISIONS)}"))
-    elif decisions[0] != "- Decision: accepted" and "- Decision: accepted\n" in text:
-        errors.append(ValidationError(path, "non-accepted review contains an ambiguous accepted decision"))
 
-    return errors
+def validate_review_metadata(text: str, path: Path) -> list[ValidationError]:
+    return [ValidationError(path, message) for message in review_metadata_errors(text)]
 
 
 PROFILE_REQUIRED_KEYS = {
