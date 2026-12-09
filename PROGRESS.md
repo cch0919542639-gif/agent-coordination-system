@@ -1,3 +1,16 @@
+## PR #23 Windows continuation (2026-12-09)
+
+On the PR head, native Windows validation exposed an interaction between
+historical notes and the local loop's substring-based acceptance check. The
+validator rejects the ambiguous literal; an integration regression reproduces
+the unsafe result when validation is bypassed and verifies rejection otherwise.
+The updated validator/profile/parallel runtime run passed 77 tests; the final
+review-decision suite including the integration regression passed 21 tests.
+The 22-file Windows team/recovery/handoff/console regression passed 224 tests
+with one skip, without synthetic Linux platform substitutes. Live providers,
+OS confinement and credential isolation remain unverified. The task remains in
+REVIEW and independent review is pending.
+
 ## OpenCode workspace deviation investigation (2026-11-30)
 
 OpenCode worked in an older worktree despite an assigned f9b05b1 worktree;

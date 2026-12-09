@@ -45,6 +45,36 @@ def test_explicit_historical_note_has_no_formal_decision(tmp_path):
     assert review(tmp_path, "- Review Type: historical-functional\n- Historical Result: limited review") == []
 
 
+def test_historical_note_cannot_fool_local_loop_acceptance(tmp_path):
+    assert review(tmp_path, "- Review Type: historical-functional", "  - Decision: accepted")
+
+
+def test_local_loop_refuses_historical_note_with_indented_acceptance(tmp_path, monkeypatch):
+    import local_agent_loop as loop
+
+    done = tmp_path / "done"
+    done.mkdir()
+    reviews = tmp_path / "coordination/reviews"
+    delivery = tmp_path / "coordination/delivery"
+    reviews.mkdir(parents=True)
+    delivery.mkdir(parents=True)
+    labels = "\n".join(label + " example" for label in REVIEW_REQUIRED_LABELS
+                       if label not in {"- Decision:", "- Task ID:", "- Reviewer:", "- Phase:"})
+    (reviews / "review-dep.md").write_text(
+        "# Review\n- Task ID: dep\n- Reviewer: reviewer\n- Phase: phase\n"
+        "- Review Type: historical-functional\n" + labels + "\n  - Decision: accepted\n", encoding="utf-8")
+    (delivery / "dep-delivery-report.md").write_text(
+        "- Task ID: dep\n- Agent: owner\n- Phase: phase\n- Status: DELIVERED\n"
+        "## Changed Files\n## Validation Steps Performed\n## Known Residual Risks\n"
+        "## Acceptance Criteria Coverage\n", encoding="utf-8")
+    monkeypatch.setattr(loop, "ROOT", tmp_path)
+    monkeypatch.setattr(loop, "task_card", lambda _: (done / "dep.md", {"reviewer": "reviewer", "phase": "phase", "owner": "owner"}, ""))
+    assert not loop.accepted("dep")
+    import validate_coordination_files
+    monkeypatch.setattr(validate_coordination_files, "validate_review_file", lambda _: [])
+    assert loop.accepted("dep")  # The validator is the guard against the substring match.
+
+
 def test_decision_after_metadata_does_not_authorize_formal_review(tmp_path):
     assert review(tmp_path, "", "- Decision: accepted")
 

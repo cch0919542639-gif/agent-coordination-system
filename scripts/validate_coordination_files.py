@@ -351,7 +351,9 @@ def validate_review_file(path: Path) -> list[ValidationError]:
     if len(types) > 1 or types != prefix_types or (types and types[0] != "historical-functional"):
         errors.append(ValidationError(path, "invalid or misplaced review type"))
     if types == ["historical-functional"]:
-        if decisions:
+        # local_agent_loop.accepted also searches for this literal anywhere in
+        # the document, including indented prose. Do not authorize such notes.
+        if decisions or "- Decision: accepted" in text:
             errors.append(ValidationError(path, "historical functional review cannot contain a formal decision"))
     elif len(decisions) != 1 or decisions != prefix_decisions:
         errors.append(ValidationError(path, "formal review requires exactly one top-level decision in its metadata"))

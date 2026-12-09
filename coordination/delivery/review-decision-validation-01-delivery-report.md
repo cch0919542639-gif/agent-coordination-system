@@ -52,3 +52,28 @@ The change modifies a shared validator and requires independent review. Native
 Windows runtime tests, OS confinement and credential isolation were not verified.
 The seven previously pending task decisions were not made or changed. The
 historic note marker does not authorize a task or satisfy an accepted dependency.
+
+## Windows continuation (2026-12-09)
+
+On Windows, a follow-up found that `local_agent_loop.accepted` searches for the
+literal accepted decision anywhere in a review. A historical note containing an
+indented accepted decision could therefore pass the original validator and be
+mistaken for acceptance. The validator now rejects that literal in historical
+notes. A regression exercises the actual local-loop acceptance path and verifies
+that bypassing validation reproduces the false acceptance. No task decision was
+created. Independent review of the updated candidate remains pending.
+
+The first Windows pytest attempt failed during fixture setup because the default
+`pytest-of-angel` temporary directory denied access; using fresh dedicated
+basetemp paths resolved that environment problem. On the initial candidate the
+validator, profile and parallel-runtime suites passed 76 tests natively. After
+the validator repair, those suites passed 77 tests; a final focused run including
+the additional local-loop integration test passed 21. Coordination validation
+passed.
+
+The 22-file Windows team, recovery, handoff and console regression listed in
+`PROGRESS.md` passed 224 tests with one skip, without the Linux substitution
+plugins. This is not evidence of live providers, OS confinement or credential
+isolation. The initial added substring test failed because its synthetic file
+ended without a newline; the guard was broadened and the test subsequently
+passed. The failed attempt is not counted as a clean run.
