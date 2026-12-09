@@ -1,5 +1,30 @@
 # Team base and summary candidate
 
+This index was added during document normalization. The dated candidate claims below are historical, not current release or task-acceptance status.
+
+- Task ID: team-base-summary-01
+- Phase: agent-control-center
+- Agent: historical author not recorded here
+- Status: historical candidate evidence; see current task board
+
+## Acceptance Criteria Coverage
+
+See the historical candidate scope and limitations below; this report does not itself establish complete task acceptance.
+
+## Changed Files
+
+The original report does not provide a complete per-file manifest. Inspect the associated candidate commit and task scope before relying on file-level provenance.
+
+## Validation Steps Performed
+
+See the original narrative below for reported tests, live checks, and their limitations.
+
+## Known Residual Risks
+
+See the original narrative below; later progress records may supersede historical implementation status without erasing earlier limits.
+
+## Historical delivery
+
 The local candidate provides explicit HEAD or locally recorded origin/main base
 selection with SHA confirmation and ref rechecks. It bounds summary output,
 retries once only for an explicit length termination, and identifies partial

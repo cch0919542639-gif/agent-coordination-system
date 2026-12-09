@@ -200,6 +200,46 @@ def test_accepted_dependency_and_expired_capacity_are_conservative(system):
     assert prepare(system,"task-c")["recorded"]["fence"]==1
 
 
+@pytest.mark.parametrize("review",[
+    "- Review Type: historical-functional\n- Decision: accepted\n",
+    "- Review Type: unknown\n- Decision: accepted\n",
+    "- Review Type: historical-functional\n- Review Type: historical-functional\n- Decision: accepted\n",
+    "- Decision: accepted\n- Decision: rejected\n",
+    "- Decision: rejected\n  - Decision: accepted\n",
+    "##\tFindings\n- Decision: accepted\n",
+    "Findings\n========\n- Decision: accepted\n",
+])
+def test_dependency_rejects_contradictory_or_misplaced_reviews(system,review):
+    p,_,_=system
+    (p.root/"coordination/task-board/done/dep.md").write_bytes(card("dep").replace(b"status: READY",b"status: DONE"))
+    (p.root/"coordination/reviews/review-dep.md").write_text("# Review\n- Task ID: dep\n"+review,encoding="utf-8")
+    with pytest.raises(StateError,match="review"):
+        p._dependencies({"dependencies":["dep"]},"task-a")
+
+
+@pytest.mark.parametrize("heading",["##\tFindings", "Findings\n========"])
+def test_dependency_rejects_task_id_after_section(system,heading):
+    p,_,_=system
+    (p.root/"coordination/task-board/done/dep.md").write_bytes(card("dep").replace(b"status: READY",b"status: DONE"))
+    (p.root/"coordination/reviews/review-dep.md").write_text(
+        "# Review\n- Decision: accepted\n"+heading+"\n- Task ID: dep\n",encoding="utf-8")
+    with pytest.raises(StateError,match="review"):
+        p._dependencies({"dependencies":["dep"]},"task-a")
+
+
+def test_conflicting_dependency_review_cannot_admit_task(system):
+    p,db,_=system
+    (p.root/"coordination/task-board/done/dep.md").write_bytes(card("dep").replace(b"status: READY",b"status: DONE"))
+    (p.root/"coordination/reviews/review-dep.md").write_text(
+        "# Review\n- Task ID: dep\n- Review Type: historical-functional\n- Decision: accepted\n",encoding="utf-8")
+    source=p.root/"coordination/task-board/ready/task-a.md"
+    source.write_bytes(card("task-a",deps=["dep"]))
+    before=source.read_bytes()
+    with pytest.raises(StateError,match="review"):
+        prepare(system)
+    assert source.read_bytes()==before and db.get("project","task-a")["version"]==0
+
+
 def test_git_workspaces_are_pinned_isolated_and_candidates_preserved(system):
     p,db,_=system
     ready(system);ready(system,"task-b")

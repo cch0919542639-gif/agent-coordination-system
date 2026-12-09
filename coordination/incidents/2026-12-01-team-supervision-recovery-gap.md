@@ -1,5 +1,34 @@
 # Native team reassignment and restart recovery remain incomplete
 
+- Incident ID: 2026-12-01-team-supervision-03
+- Agent: historical author not recorded
+- Task ID: team-supervision-03
+- Phase: agent-control-center
+- Severity: historical severity not recorded
+- Category: capability_mismatch
+- Status: OPEN
+- Created At: 2026-12-01
+
+## Summary
+
+Recovery of uncertain native effects and identity isolation remain limited.
+
+## What Was Attempted
+
+See the dated investigation and candidate history below; later entries supersede earlier capability snapshots where stated.
+
+## Exact Blocker
+
+The required end-to-end isolation and safe handling of uncertain native effects are not established by the historical evidence below.
+
+## Scope / Risk Impact
+
+Do not represent a worktree or functional test as an OS or credential boundary; preserve uncertain work.
+
+## Recommended Next Action
+
+Continue the scoped task and validate any proposed boundary and recovery against its acceptance criteria.
+
 The user requested live updates, native reassignment, and recovery after
 interruption, followed by real console validation. A candidate can dispatch a
 new text-only update while other work continues, but it cannot change a prompt

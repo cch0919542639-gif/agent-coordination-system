@@ -5,7 +5,8 @@ status: IN_PROGRESS
 owner: ORCHESTRATOR
 reviewer: INDEPENDENT
 priority: high
-dependencies: [team-supervision-02]
+dependencies:
+  - team-supervision-02
 allowed_scope:
   - web/**
   - scripts/console_setup.py
@@ -25,6 +26,10 @@ acceptance:
   - Implement and verify running native updates, safe native reassignment and restart recovery without repeating uncertain effects.
   - Independently review and test changes, preserving existing work and secrets.
   - Validate actual console delegation when a tested candidate and required sessions are available.
+expected_artifacts:
+  - code_changes
+  - tests
+  - evidence
 execution_mode: REPO_FIRST
 ---
 # Live supervision and safe recovery
@@ -32,3 +37,27 @@ execution_mode: REPO_FIRST
 The user requested immediate updates, native reassignment and interrupted-run
 recovery. Native workspace scope is unverified and model sessions cannot accept
 concurrent prompts; no code may imply otherwise or discard existing evidence.
+
+## Objective
+
+Support live updates and safe native handoff and restart recovery.
+
+## Context
+
+Existing native work can have unverified effects beyond the assigned workspace.
+
+## Constraints
+
+Follow the allowed and forbidden scopes and acceptance criteria above.
+
+## Implementation Notes
+
+Keep unknown effects blocked and preserve worktrees and evidence.
+
+## Validation Steps
+
+Validate the acceptance criteria with scoped tests and retain delivery and review evidence; see the existing delivery records and PROGRESS.md for results and limitations.
+
+## Escalation Rules
+
+Record blockers and preserve uncertain work; do not weaken the stated safety boundaries or imply acceptance from this formatting update.

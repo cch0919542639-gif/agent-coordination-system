@@ -1,5 +1,34 @@
 # OpenCode workspace deviation: containment unverified
 
+- Incident ID: 2026-11-30-opencode-workspace-drift-01
+- Agent: historical author not recorded
+- Task ID: opencode-workspace-drift-01
+- Phase: agent-control-center
+- Severity: historical severity not recorded
+- Category: capability_mismatch
+- Status: OPEN
+- Created At: 2026-11-30
+
+## Summary
+
+Observed work outside the assigned tree; OS confinement remains unverified.
+
+## What Was Attempted
+
+See the dated investigation and candidate history below; later entries supersede earlier capability snapshots where stated.
+
+## Exact Blocker
+
+The required end-to-end isolation and safe handling of uncertain native effects are not established by the historical evidence below.
+
+## Scope / Risk Impact
+
+Do not represent a worktree or functional test as an OS or credential boundary; preserve uncertain work.
+
+## Recommended Next Action
+
+Continue the scoped task and validate any proposed boundary and recovery against its acceptance criteria.
+
 During an authorized three-worker task, the console provisioned a worktree at
 f9b05b1, while OpenCode reported and wrote a test in a separate older 77394cb
 worktree. The assigned worktree remained unchanged and the team summary did not

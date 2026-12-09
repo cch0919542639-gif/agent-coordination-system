@@ -1,3 +1,50 @@
+## PR #23 task closure (2026-12-09)
+
+`review-decision-validation-01` is accepted and moved from REVIEW to DONE after
+the independent validator and parallel-runtime reviews. The original review
+criteria and the user-authorized runtime follow-up are covered by the recorded
+Windows regressions and review reports. The task closure changes coordination
+records only. As of the pre-closure PR head de6ff80, GitHub reports no check
+runs or commit status contexts; absence of CI is not a CI pass. Live providers,
+OS confinement and credential isolation remain unverified. The PR remains
+unmerged; its final GitHub state is authoritative for publication status.
+
+## PR #23 parallel dependency repair (2026-12-09)
+
+At the user's direction, parallel runtime now checks the same review metadata
+rules and section boundary as the board validator, against the bytes already
+read by the board. A contradictory historical and accepted record cannot admit
+a dependent task. Code commit 9e7f174 passed 119 Windows validator, profile,
+local-loop and parallel-runtime tests; a separate 12-test dependency run covered
+the additional admission regression. The independent reviewer accepted the fix,
+with 12 focused tests passed and 53 deselected, board validation and diff checks.
+The reviewer found and rechecked stdlib-only imports and section-boundary fixes.
+No real provider, live service or operating-system isolation was tested. The
+original task card remains in REVIEW.
+
+## PR #23 Windows continuation (2026-12-09)
+
+On the PR head, native Windows validation exposed an interaction between
+historical notes and the local loop's substring-based acceptance check. The
+validator rejects the ambiguous literal; an integration regression reproduces
+the unsafe result when validation is bypassed and verifies rejection otherwise.
+The updated validator/profile/parallel runtime run passed 77 tests; the final
+review-decision suite including the integration regression passed 21 tests.
+The 22-file Windows team/recovery/handoff/console regression passed 224 tests
+with one skip, without synthetic Linux platform substitutes. Live providers,
+OS confinement and credential isolation remain unverified. The task remains in
+REVIEW; the later independent review outcome is recorded below.
+
+Independent review found and reproduced an additional false-acceptance case in
+non-accepted formal reviews and a Markdown section-boundary gap. Repairs passed
+84 Windows validator/profile/local-loop tests and board validation at 2312c9d.
+The independent reviewer re-ran 30 focused tests and accepted the validator
+scope after ATX and Setext section-boundary repairs. The reviewer
+also reproduced an existing parallel-runtime bypass: an invalid historical review
+with a top-level accepted decision can satisfy a DONE dependency because that
+runtime does not invoke the validator. That path is outside this task's runtime
+scope and requires separate repair; the validator does not enforce it.
+
 ## OpenCode workspace deviation investigation (2026-11-30)
 
 OpenCode worked in an older worktree despite an assigned f9b05b1 worktree;
@@ -617,3 +664,85 @@ signature. The wrapper was updated to forward the existing `edit` argument;
 no production logic was changed. The related handoff, tracked-file and durable
 stop-evidence regression then passed 32 tests. The earlier failed result is
 retained here and is not represented as a clean full-suite pass.
+
+## Team closeout validation on Linux (2026-12-07)
+
+At checkout `e7600df`, Git history includes recovery commit `ebdaddf`. The
+coordination validator reported 235 existing format findings across 24 files;
+no task card was accepted or moved. A separate Linux virtual environment ran
+22 related test files: 102 passed, 62 skipped, 61 failed. Windows-only leases
+and native handoff explain some failures, including 503 fence refusals, but
+the remaining failures were not individually resolved. This is not a clean
+regression or Windows validation. `node --check web/static/app.js` passed.
+See `coordination/incidents/2026-12-07-team-closeout-validation.md` for the
+blockers and local log locations. No live provider, credential or native agent
+was used. The test command was:
+
+```sh
+python -m pytest -q --basetemp=/tmp/coord-validation-pytest \
+  tests/scripts/test_auto_handoff_1205.py tests/scripts/test_console_credentials.py \
+  tests/scripts/test_console_monitor.py tests/scripts/test_direct_model.py \
+  tests/scripts/test_model_team.py tests/scripts/test_model_team_ui_review.py \
+  tests/scripts/test_team_live_review.py tests/scripts/test_team_native.py \
+  tests/scripts/test_team_native_handoff.py tests/scripts/test_team_native_successor.py \
+  tests/scripts/test_team_native_update.py tests/scripts/test_team_recovery_independent.py \
+  tests/scripts/test_team_recovery_integration.py tests/scripts/test_team_recovery_store.py \
+  tests/scripts/test_team_resume.py tests/scripts/test_team_resume_api.py \
+  tests/scripts/test_team_resume_runner.py tests/scripts/test_team_supervision.py \
+  tests/scripts/test_team_handoff_api.py tests/scripts/test_native_handoff_independent.py \
+  tests/scripts/test_handoff_tracked_functional_review.py \
+  tests/scripts/test_direct_cleanup_independent_1204.py
+```
+
+## Coordination document and review evidence reconciliation (2026-12-07)
+
+Normalized 24 existing coordination documents, preserving historical narratives
+and task states; `python scripts/orchestrate.py validate` now passes. A seven-task
+evidence inventory is in `coordination/delivery/team-closeout-evidence-2026-12-07.md`.
+No task was accepted or moved. The historic review indexes explicitly do not
+create formal task decisions.
+
+On Linux with the explicitly loaded synthetic POSIX lease and AES-GCM test
+adapter in `coordination/evidence/team-closeout-2026-12-07/posix_test_plugin.py`,
+two separate pytest runs reported 91 passed, 8 skipped and 31 passed, 53 skipped.
+The first used `test_model_team.py`, `test_model_team_ui_review.py`,
+`test_team_live_review.py`, `test_team_supervision.py`,
+`test_console_credentials.py`, `test_direct_model.py`, `test_auto_handoff_1205.py`,
+`test_team_resume_runner.py`, and `test_team_handoff_api.py`. The second used
+`test_team_recovery_independent.py`, `test_team_recovery_integration.py`,
+`test_team_recovery_store.py`, `test_team_resume.py`, `test_team_resume_api.py`,
+`test_team_native_successor.py`, `test_direct_cleanup_independent_1204.py`, and
+`test_console_monitor.py`; all paths are under `tests/scripts/`. Use
+`PYTHONPATH=coordination/evidence/team-closeout-2026-12-07 python -m pytest -q
+-p posix_test_plugin` with those paths and a fresh external `--basetemp`.
+These substitutions do not verify Windows locking, DPAPI, Credential Manager,
+native handle operations or OS isolation. The prior unmodified-platform run
+and the initial incomplete substitution run remain documented in the incident
+and delivery report; neither was a clean run. No real agent or provider was used.
+
+Follow-up: the validator's review-label substring check accepts indented
+descriptive decision labels without checking a top-level decision. The nine
+historical indexes contain no formal task decision; validator success is not
+evidence of one. The issue and scoped next action are recorded in the 2026-12-07
+team-closeout incident. No task state was changed.
+
+## Review decision validator repair (2026-12-07)
+
+`review-decision-validation-01` is submitted for independent review. The
+validator requires one canonical top-level formal decision, recognizes explicitly
+marked historical functional notes without task decisions, and rejects duplicate,
+misplaced, invalid and contradictory metadata. Nine historical notes use the
+marker; no pending task was accepted. Focused validator/profile checks passed
+50 tests and board validation passed. An expanded Linux suite reported 57 passed,
+18 failed; the resource sampler is Windows-only and the original output is
+preserved in `coordination/evidence/review-decision-validation-01/`. The runtime
+dependency test confirms a historical note cannot substitute for acceptance.
+Independent review and Windows-native verification remain pending; see the
+delivery report and closeout incident for limits.
+
+Follow-up on 2026-12-08 Asia/Taipei: a synthetic healthy resource sample on
+Linux yielded 22 passed, 3 failed and 1 deselected in the parallel runtime
+suite. The remaining three test the Windows-only native mock launcher; the
+substitution does not verify real resource sampling or Windows Jobs. The test
+adapter and complete output are retained in the validation task's evidence.
+GitHub PR #23 remains draft with no recorded independent review or CI status.

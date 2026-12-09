@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from profile_resolver import load_profile, ProfileError
+from coordination_common import review_metadata_errors
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -336,21 +337,14 @@ def validate_review_file(path: Path) -> list[ValidationError]:
     errors: list[ValidationError] = []
     text = read_text(path)
     errors.extend(
-        ValidationError(path, f"missing label `{label}`") for label in has_all_labels(text, REVIEW_REQUIRED_LABELS)
+        ValidationError(path, f"missing label `{label}`")
+        for label in has_all_labels(text, REVIEW_REQUIRED_LABELS - {"- Decision:"})
     )
+    return errors + validate_review_metadata(text, path)
 
-    decision_match = re.search(r"^- Decision:\s*(.+)$", text, re.MULTILINE)
-    if decision_match:
-        decision_value = decision_match.group(1).strip()
-        if decision_value.lower() not in VALID_REVIEW_DECISIONS:
-            errors.append(
-                ValidationError(
-                    path,
-                    f"invalid decision value `{decision_value}`; must be one of {sorted(VALID_REVIEW_DECISIONS)}",
-                )
-            )
 
-    return errors
+def validate_review_metadata(text: str, path: Path) -> list[ValidationError]:
+    return [ValidationError(path, message) for message in review_metadata_errors(text)]
 
 
 PROFILE_REQUIRED_KEYS = {
