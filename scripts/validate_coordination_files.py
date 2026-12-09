@@ -343,7 +343,11 @@ def validate_review_file(path: Path) -> list[ValidationError]:
     # Only top-level metadata before the first section can be a review decision.
     # Historical functional notes have no task-level decision and must declare
     # that fact explicitly; they cannot be used as formal acceptance records.
-    prefix = text.partition("\n## ")[0]
+    first_line, separator, rest = text.partition("\n")
+    prefix = first_line + separator + re.split(
+        r"(?m)^(?: {0,3}#{1,6}(?:[ \t]+|$)|[^\n]+\n {0,3}(?:=+|-+)[ \t]*$)",
+        rest, maxsplit=1,
+    )[0]
     types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", text, re.MULTILINE)
     decisions = re.findall(r"^- Decision:[^\r\n]*", text, re.MULTILINE)
     prefix_types = re.findall(r"^- Review Type:[ \t]*([^\r\n]*)", prefix, re.MULTILINE)
@@ -359,6 +363,8 @@ def validate_review_file(path: Path) -> list[ValidationError]:
         errors.append(ValidationError(path, "formal review requires exactly one top-level decision in its metadata"))
     elif decisions[0] not in {f"- Decision: {value}" for value in VALID_REVIEW_DECISIONS}:
         errors.append(ValidationError(path, f"invalid decision line `{decisions[0]}`; use a canonical decision: {sorted(VALID_REVIEW_DECISIONS)}"))
+    elif decisions[0] != "- Decision: accepted" and "- Decision: accepted\n" in text:
+        errors.append(ValidationError(path, "non-accepted review contains an ambiguous accepted decision"))
 
     return errors
 
