@@ -65,7 +65,9 @@ class ModelTeam:
         self.native_updates = {}
         self.reserved_workers = set()
         self.assignments = [dict(kind=c.get('kind', 'direct'), provider=c['provider'], base_url=c['base_url'], privacy=c['privacy'], model=c['models'][0], workspace='', changes=[], activity=[], permission=None, task='', phase='starting', result='', error=None) for c in configs]
+        self.workspace_snapshot_epochs = [0] * len(self.assignments)
         for row in self.assignments:
+            if row['kind'] != 'direct': row['workspace_snapshot'] = 'not_collected'
             if row['kind'] == 'opencode': row['workspace_scope'] = 'unverified'
         self.agents = []
         self.root = root
@@ -148,6 +150,32 @@ class ModelTeam:
         with self.lock:
             return dict(instance_id=self.instance_id, phase=self.phase, error=self.error, summary=self.summary, base_sha=self.base_sha,
                         assignments=[dict(x) for x in self.assignments], updates=[dict(x) for x in self.updates])
+
+    def collect_workspace(self, index, *, after_cancel=False):
+        """Collect one bounded observation; a newer attempt always wins."""
+        with self.lock:
+            if self.cancelled.is_set() and not after_cancel: return
+            row = self.assignments[index]
+            self.workspace_snapshot_epochs[index] += 1
+            epoch = self.workspace_snapshot_epochs[index]
+            row.update(workspace_snapshot='stale_or_unknown', workspace_snapshot_ms=None)
+            path, base = row['workspace'], self.base_sha
+        try:
+            paths = changes(self.workspace_manager, path, base)
+        except Exception:
+            with self.lock:
+                if self.workspace_snapshot_epochs[index] == epoch and (after_cancel or not self.cancelled.is_set()):
+                    row.update(changes=[], workspace_snapshot='failed', workspace_snapshot_ms=None)
+            raise
+        with self.lock:
+            if self.workspace_snapshot_epochs[index] == epoch and (after_cancel or not self.cancelled.is_set()):
+                row.update(changes=paths, workspace_snapshot='collected', workspace_snapshot_ms=time.time_ns() // 1_000_000)
+
+    def invalidate_workspace(self, index, *, after_cancel=False):
+        with self.lock:
+            if self.cancelled.is_set() and not after_cancel: return
+            self.workspace_snapshot_epochs[index] += 1
+            self.assignments[index].update(changes=[], workspace_snapshot='failed', workspace_snapshot_ms=None)
 
     def update(self, update_id, text, worker=None):
         with self.lock:
@@ -253,6 +281,7 @@ class ModelTeam:
                         done = getattr(agent, 'cleanup_done', None)
                         if (done is not None and not done.wait(10)) or getattr(agent, 'cleanup_failed', False):
                             failed = True
+                            if i < len(getattr(self, 'assignments', [])) and self.assignments[i]['kind'] != 'direct': self.invalidate_workspace(i, after_cancel=True)
                             continue
                         self.complete_operation(cleanup_op)
                         if not journal_failed:
@@ -261,13 +290,13 @@ class ModelTeam:
                     row = self.assignments[i]
                     if row['kind'] != 'direct' and row['workspace']:
                         try:
-                            paths = changes(self.workspace_manager, row['workspace'], self.base_sha)
-                            with self.lock: row['changes'] = paths
+                            self.collect_workspace(i, after_cancel=True)
                         except Exception:
                             workspace_error = True
                             with self.lock: row['error'] = '無法確認工作目錄的版本或變更，請人工檢查。'
                 except Exception:
                     failed = True
+                    if i < len(getattr(self, 'assignments', [])) and self.assignments[i]['kind'] != 'direct': self.invalidate_workspace(i, after_cancel=True)
             with self.lock:
                 if getattr(self, 'provisioning', False) and not failed:
                     self.phase = 'stopping'
@@ -519,17 +548,20 @@ class ModelTeam:
                     self.send(agent, instruction + '\n總任務：' + self.task + '\n你的子任務：' + part)
                 except Exception:
                     if self.cancelled.is_set(): return
-                    paths = []
                     state = agent.snapshot()
                     if self.assignments[i]['kind'] != 'direct':
                         try:
                             self.stop_worker(agent)
-                            paths = changes(self.workspace_manager, self.assignments[i]['workspace'], self.base_sha)
-                        except Exception: pass
+                        except Exception:
+                            self.invalidate_workspace(i)
+                        else:
+                            try: self.collect_workspace(i)
+                            except Exception: pass  # The collector records failure for its own generation.
                         state = agent.snapshot()
                     with self.lock:
                         row = self.assignments[i]
-                        row.update(phase='failed', error='無法送出子任務。', changes=paths)
+                        if self.cancelled.is_set(): return
+                        row.update(phase='failed', error='無法送出子任務。')
                         if state.get('workspace_deviation'):
                             row.update(workspace_scope='deviation_detected', result=state.get('response') or '', error='偵測到疑似工作目錄切換；請人工核對工作範圍及成果。')
                 else:
@@ -554,28 +586,34 @@ class ModelTeam:
                         self.stop_worker(agent)
                         if agent.snapshot().get('workspace_deviation'):
                             raise ValueError('偵測到疑似工作目錄切換；請人工核對工作範圍及成果。')
-                    paths = changes(self.workspace_manager, self.assignments[i]['workspace'], self.base_sha) if self.assignments[i]['kind'] != 'direct' else []
+                    if self.assignments[i]['kind'] != 'direct': self.collect_workspace(i)
                     with self.lock:
-                        self.assignments[i].update(phase='done', result=state['response'], changes=paths)
+                        if self.cancelled.is_set(): return
+                        self.assignments[i].update(phase='done', result=state['response'])
                         if native_update:
                             native_update.update(status='responded', result=state['response'])
                             self.native_updates.pop(i, None)
                         self.persist()
                 except Exception as exc:
-                    paths = []
+                    with self.lock:
+                        if self.cancelled.is_set(): return
                     state = agent.snapshot()
                     if self.assignments[i]['kind'] != 'direct':
                         try:
                             self.stop_worker(agent)
-                            paths = changes(self.workspace_manager, self.assignments[i]['workspace'], self.base_sha)
-                        except Exception: pass
+                        except Exception:
+                            self.invalidate_workspace(i)
+                        else:
+                            try: self.collect_workspace(i)
+                            except Exception: pass  # The collector records failure for its own generation.
                         final_state = agent.snapshot()
                         if final_state.get('workspace_deviation'):
                             state = final_state
                             exc = ValueError('偵測到疑似工作目錄切換；請人工核對工作範圍及成果。')
                     with self.lock:
                         row = self.assignments[i]
-                        row.update(phase='failed', error=str(exc)[:300], changes=paths)
+                        if self.cancelled.is_set(): return
+                        row.update(phase='failed', error=str(exc)[:300])
                         pending_update = self.native_updates.pop(i, None)
                         if pending_update:
                             pending_update.setdefault('original_result', state.get('response') or '')

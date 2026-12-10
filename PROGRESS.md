@@ -1,3 +1,57 @@
+## Agent delivery evidence closeout (2026-12-11)
+
+Completed the user-directed visibility improvement and recorded independent
+security acceptance within its stated scope. Final candidate dfa5760 passed
+122 Windows affected tests with one opt-in real OpenCode probe skipped; board
+validation, JavaScript syntax and diff checks passed. No GitHub CI checks were
+configured on that candidate. This direct assignment has no separate task card;
+the existing workspace-drift card remains IN_PROGRESS and its incident OPEN.
+OS/credential isolation, visual browser interaction and live-provider behavior
+remain unverified. PR #24 publication and merge state are authoritative on GitHub.
+
+## Agent delivery evidence candidate (2026-12-10)
+
+Implemented controller workspace observation states and explicit unverified
+worker/summary labels on the user-directed follow-up. Current workspace snapshots
+are scoped observations, not tests or isolation evidence. Windows affected
+regression passed 122 tests with one opt-in real OpenCode probe skipped; the final
+UI/evidence/cleanup subset passed 8 after later display-only fixes. Independent
+security review accepted that limited scope and independently passed 8 tests.
+The existing workspace-drift card and OPEN incident remain unchanged. Delivery
+and limitations: `coordination/delivery/agent-delivery-evidence-20261210.md`.
+
+## Agent delivery evidence planning (2026-12-10)
+
+Prioritized a minimal, read-only distinction between controller-collected team
+workspace snapshots and unverified agent claims. Existing worktree detection,
+local-loop checker and parallel-controller logic remain distinct; the known
+workspace deviation and missing OS/credential confinement remain open.
+Security analysis, acceptance steps and exclusions are in
+`docs/roadmap/agent-delivery-evidence-plan.md`. Planning only: no task dispatched,
+feature implemented, provider activated or task/incident accepted.
+
+## Supervised console text pilot (2026-12-10)
+
+Using console source main 434b0fc, a fresh private state and the existing
+configured repository root (at 77394cb), ran one bounded text-only analysis of
+three user-supplied documents through the console HTTP API. OpenRouter ZDR direct
+mode returned a response with gpt-5.4-mini; an earlier free-model attempt returned
+no response. No native Agent, file or command tool was given to the model. The
+session was stopped and logged out, and the temporary console was stopped. This
+tests the API flow, not browser interaction or native worker isolation; the model
+may have incurred cost. The user-owned private state retains the evaluation and
+result without copying source text or credentials into this repository.
+
+## PR #23 post-merge follow-up plan (2026-12-09)
+
+PR #23 is merged at main 434b0fc. Final-main Windows validator/profile/local-loop/
+parallel-runtime regression passed 120 tests; board validation and stdlib-only
+import passed. Follow-up priorities and evidence boundaries are recorded in
+`docs/roadmap/pr23-post-merge-validation-plan.md`: reconcile the OPEN incident
+and seven REVIEW cards, prepare repeatable CI, define actual isolation needs,
+and scope any separately authorized live-provider test. This is planning only;
+no other task decisions, external activation or deployment occurred.
+
 ## PR #23 task closure (2026-12-09)
 
 `review-decision-validation-01` is accepted and moved from REVIEW to DONE after

@@ -32,7 +32,7 @@
   <label for="team-update-text">執行中的任務更新</label><textarea id="team-update-text" rows="3" maxlength="2000"></textarea>
   <label for="team-update-worker">原生工作者編號（選填）</label><input id="team-update-worker" type="number" min="1" max="6" placeholder="留空由規劃模型分派文字工作">
   <button id="team-update-send" type="button" class="secondary">送出任務更新</button><p class="note">留空時由可用文字工作者處理；指定執行中的原生工作者時，系統先請求取消當前回合，確認後在原工作目錄接續。已執行的操作不會回滾；未確認取消時須檢查成果。更新會傳給供應商，可能產生費用。</p><div id="team-updates" aria-live="polite"></div>
-  <p id="team-status" role="status"></p><div id="team-results"></div><h4>彙整結果</h4><pre id="team-summary"></pre>
+  <p id="team-status" role="status"></p><div id="team-results"></div><h4>彙整結果</h4><p>模型彙整，未由控制器驗證；測試結果須另行核對。</p><pre id="team-summary"></pre>
   <h4>中斷紀錄</h4><p>紀錄使用本機 Windows 帳號加密；同帳號程式可能讀取。任務文字與回報可能含敏感資料。未確認工作不會自動重跑，請先檢查。啟用紀錄時，每次團隊執行最多記錄 104 次新操作，達上限會停止接收新操作並保留清理額度。</p><button id="team-history-load" type="button" class="secondary">查看本專案紀錄</button><p id="team-history-status" role="status"></p><div id="team-history-list"></div><pre id="team-history-detail"></pre>
   <p>續跑會處理可確認尚未送出的通用文字更新；文字模型不能操作檔案。已送出但結果未知的更新，以及指定原生工作者的更新，仍須檢查。若團隊在分工前中斷，可用原生交接模式留空工作者只接續更新；這會固定空的工作者選擇，原分工無法藉此自動恢復。</p>
   <label><input id="team-resume-replan" type="checkbox"> 規劃前中斷時重新規劃（原請求可能已計費，重送可能再次計費）</label>

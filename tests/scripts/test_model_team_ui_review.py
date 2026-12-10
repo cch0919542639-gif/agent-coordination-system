@@ -13,6 +13,8 @@ from worker_process_guard import JobProcess
 
 @pytest.mark.skipif(os.name != 'nt', reason='Windows owned Job')
 def test_team_controls_and_delayed_session_responses(tmp_path):
+    markup = (ROOT / 'web/static/index.html').read_text(encoding='utf-8')
+    assert '模型彙整，未由控制器驗證；測試結果須另行核對。' in markup
     binary = shutil.which('node')
     if not binary:
         pytest.skip('Node required')
@@ -71,6 +73,26 @@ const newSession = () => run("session={role:'administrator',csrf:'fresh'};agentS
   assert(get('team-results').children[0].children.some(x => x.textContent.includes('疑似工作目錄切換')));
   run("agentSnapshot.team.assignments[0].workspace_scope='unverified';renderTeam(agentSnapshot.team)");
   assert(get('team-results').children[0].children.some(x => x.textContent.includes('工作範圍未經驗證')));
+  // Worker claims and historical/missing observations are not verified evidence.
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('Agent 回報，未由此畫面驗證')));
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('狀態未知')));
+  run("agentSnapshot.team={instance_id:'snapshot',phase:'done',base_sha:'base',assignments:[{provider:'opencode',model:'fixture',phase:'done',workspace:'fixture',workspace_snapshot:'collected',workspace_snapshot_ms:1,changes:['a\\nb.txt','x\\u202ey\\u2066z','c\\u007f\\u0085'],result:'all tests passed'}]};renderTeam(agentSnapshot.team)");
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('已採集當時的快照')));
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('a\\nb.txt')));
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('\\u202e') && x.textContent.includes('\\u2066')));
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('\\u007f') && x.textContent.includes('\\u0085')));
+  run("agentSnapshot.team.summary='all tests passed';renderTeam(agentSnapshot.team)");
+  assert.equal(get('team-summary').textContent, 'all tests passed'); // Static warning remains beside every model summary.
+  run("agentSnapshot.team.phase='running';renderTeam(agentSnapshot.team)");
+  // A phase-only update must repaint rather than leave a misleading result.
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('可能已過期')));
+  run("agentSnapshot.team.assignments[0].phase='running';renderTeam(agentSnapshot.team)");
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('可能已過期')));
+  run("agentSnapshot.team.assignments[0].workspace_snapshot='failed';renderTeam(agentSnapshot.team)");
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('採集失敗')));
+  run("agentSnapshot.team.assignments[0].workspace_snapshot='not_collected';renderTeam(agentSnapshot.team)");
+  assert(get('team-results').children[0].children.some(x => x.textContent.includes('尚未採集')));
+  run("agentSnapshot.team={instance_id:'guard',phase:'failed',assignments:[{provider:'opencode',model:'fixture',phase:'failed',workspace:'fixture',workspace_scope:'unverified',result:'partial',error:'fixed warning'}]};renderTeam(agentSnapshot.team)");
   run("agentSnapshot.team.assignments[0].recovery={status:'failed',worker:2,reason:'HTTP 429',error:'無法改派'};renderTeam(agentSnapshot.team)");
   assert(get('team-results').children[0].children.some(x => x.textContent.includes('自動改派：失敗 · 工作者 2 · HTTP 429 · 無法改派')));
   // Existing completed result does not mask a rejected new request.
