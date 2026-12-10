@@ -1,3 +1,14 @@
+## Agent delivery evidence candidate (2026-12-10)
+
+Implemented controller workspace observation states and explicit unverified
+worker/summary labels on the user-directed follow-up. Current workspace snapshots
+are scoped observations, not tests or isolation evidence. Windows affected
+regression passed 122 tests with one opt-in real OpenCode probe skipped; the final
+UI/evidence/cleanup subset passed 8 after later display-only fixes. Independent
+security review accepted that limited scope and independently passed 8 tests.
+The existing workspace-drift card and OPEN incident remain unchanged. Delivery
+and limitations: `coordination/delivery/agent-delivery-evidence-20261210.md`.
+
 ## Agent delivery evidence planning (2026-12-10)
 
 Prioritized a minimal, read-only distinction between controller-collected team

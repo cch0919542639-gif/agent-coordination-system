@@ -398,7 +398,7 @@ function renderTeam(team) {
     row.privacy.disabled = locked || !direct || row.provider.value !== 'openrouter';
   }
   $('team-status').textContent = teamActionError || (team ? ({starting:'正在連線模型',planning:'正在拆分任務',running:'各模型執行中',summarizing:'正在彙整',cleaning:'正在清理模型程序',stopping:'正在停止模型程序',cleanup_failed:'程序停止狀態未確認',done:'已取得回報（成果待驗證）',failed:'任務未完全成功',stopped:'已停止'})[team.phase] + (team.error ? '：' + team.error : '') : '尚未執行');
-  const signature = JSON.stringify([team?.assignments || [], team?.summary || '', team?.updates || []]);
+  const signature = JSON.stringify([team?.instance_id, team?.phase, team?.base_sha, team?.assignments || [], team?.summary || '', team?.updates || []]);
   if (signature === teamResultsSignature) return;
   teamResultsSignature = signature;
   $('team-results').replaceChildren(); $('team-updates').replaceChildren(); $('team-summary').textContent = team?.summary || '';
@@ -411,7 +411,7 @@ function renderTeam(team) {
     $('team-updates').append(box);
   }
   for (const [i,row] of (team?.assignments || []).entries()) {
-    const box=node('section'); box.append(node('h4', `工作者 ${i+1} · ${row.provider} · ${row.model} · ${row.phase}`), node('p', `隱私模式：${row.privacy || '依原生設定'}${row.base_url ? ' · 端點：' + row.base_url : ''}${row.workspace ? ' · 工作目錄：' + row.workspace : ''}`), node('p',row.task || '等待分工'),node('pre',row.result || ''));
+    const box=node('section'); box.append(node('h4', `工作者 ${i+1} · ${row.provider} · ${row.model} · ${row.phase}`), node('p', `隱私模式：${row.privacy || '依原生設定'}${row.base_url ? ' · 端點：' + row.base_url : ''}${row.workspace ? ' · 工作目錄：' + row.workspace : ''}`), node('p',row.task || '等待分工'),node('p','Agent 回報，未由此畫面驗證；測試結果須另行核對。'),node('pre',row.result || ''));
     if (row.error) box.append(node('p', row.error));
     if (row.recovery) {
       const recovery = row.recovery, status = ({running:'進行中',done:'已回覆（待驗證）',failed:'失敗'})[recovery.status] || recovery.status;
@@ -419,7 +419,14 @@ function renderTeam(team) {
       if (recovery.original_result) box.append(node('p','原工作者部分回報：'), node('pre',recovery.original_result));
     }
     if (row.workspace) box.append(node('p', row.workspace_scope === 'deviation_detected' ? '偵測到疑似工作目錄切換；請人工檢查所有成果。' : '工作範圍未經驗證；以下清單僅包含指定工作目錄，無法確認其他路徑。'));
-    if (row.workspace) box.append(node('p', `基底提交：${team.base_sha || '未知'}；已追蹤與未忽略的變更：`), node('pre', (row.changes || []).join('\n') || '尚無可列出的變更'));
+    if (row.workspace) {
+      const state = row.workspace_snapshot || 'stale_or_unknown';
+      const active = ['starting','pending','running'].includes(row.phase) || ['starting','planning','running','stopping','cleaning','cleanup_failed'].includes(team.phase);
+      const label = (({not_collected:'尚未採集',collected:'已採集當時的快照，後續可能變動',failed:'採集失敗',stale_or_unknown:'狀態未知或可能已過期'})[state] || '狀態未知') + (active && state === 'collected' ? '；執行仍在進行，快照可能已過期' : '');
+      const when = state === 'collected' && Number.isFinite(row.workspace_snapshot_ms) ? `；採集時間：${new Date(row.workspace_snapshot_ms).toLocaleString()}` : '';
+      box.append(node('p', `基底提交：${team.base_sha || '未知'}；快照：${label}${when}。僅含指定工作樹的已追蹤及未忽略項目，不含忽略檔或其他路徑。`));
+      if (state === 'collected' && Array.isArray(row.changes)) box.append(node('pre', row.changes.map(name => JSON.stringify(name).replace(/[\u007f-\u009f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))).join('\n') || '採集時沒有可列出的變更'));
+    }
     if (row.activity?.length) box.append(node('pre',row.activity.map(item => `${item.title} · ${item.status}`).join('\n')));
     if (row.permission) {
       box.append(node('p', row.permission.title), node('pre', row.permission.details));
