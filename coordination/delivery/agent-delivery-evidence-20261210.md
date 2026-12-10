@@ -3,7 +3,7 @@
 - Task ID: agent-delivery-evidence-20261210
 - Agent: Codex
 - Phase: agent-control-center
-- Status: independently reviewed candidate
+- Status: completed; independently reviewed
 
 ## Acceptance Criteria Coverage
 
@@ -46,3 +46,19 @@ Agent claims are not tested or accepted by this feature. The real OpenCode probe
 live provider operation and visual browser interaction were not run. The scoped
 security review is not an independent review of full OS confinement or a release
 authorization. No task card or unrelated review decision was changed.
+
+## Closeout (2026-12-11)
+
+The user-directed delivery is complete for its defined visibility scope. The
+planned collection states, scoped observation and timestamp, unverified agent
+and summary labels, historical fallback, cancellation handling and independent
+security review were checked against the implementation plan. No task card was
+created for this direct assignment; the separate workspace-drift card remains
+IN_PROGRESS and its incident OPEN.
+
+The final candidate `dfa57601b9687d42f623cfd86f94a055b4b276fb` was rerun on
+Windows: 122 passed and one explicit real-OpenCode opt-in probe skipped. The
+board validator, JavaScript syntax and diff checks passed. GitHub reported no
+check runs or commit status contexts on this candidate; that is not a CI pass.
+The independently accepted security review remains scoped to the feature and
+does not establish OS/credential isolation or visual/live-provider behavior.

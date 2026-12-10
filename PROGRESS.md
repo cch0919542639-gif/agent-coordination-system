@@ -1,3 +1,14 @@
+## Agent delivery evidence closeout (2026-12-11)
+
+Completed the user-directed visibility improvement and recorded independent
+security acceptance within its stated scope. Final candidate dfa5760 passed
+122 Windows affected tests with one opt-in real OpenCode probe skipped; board
+validation, JavaScript syntax and diff checks passed. No GitHub CI checks were
+configured on that candidate. This direct assignment has no separate task card;
+the existing workspace-drift card remains IN_PROGRESS and its incident OPEN.
+OS/credential isolation, visual browser interaction and live-provider behavior
+remain unverified. PR #24 publication and merge state are authoritative on GitHub.
+
 ## Agent delivery evidence candidate (2026-12-10)
 
 Implemented controller workspace observation states and explicit unverified
