@@ -22,7 +22,7 @@ def test_native_workers_modify_distinct_worktrees_without_touching_dirty_source(
     before = subprocess.check_output(['git', 'status', '--porcelain=v1', '--untracked-files=all'], cwd=console['p'].root)
     workers_barrier = threading.Barrier(2, timeout=4)
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.cwd = Path(cwd); self.phase = 'ready'; self.error = None
             self.response = ''; self.model = 'plan' if kind == 'direct' else kind + '/fixture'
         def snapshot(self): return dict(phase=self.phase, error=self.error, response=self.response, model=self.model)
@@ -64,7 +64,7 @@ def test_native_workers_modify_distinct_worktrees_without_touching_dirty_source(
 
 def test_native_permission_is_bound_to_team_worker_and_operation(console, monkeypatch):
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.lock = threading.RLock(); self.permission = None
             self.phase = 'ready'; self.error = None; self.response = ''
             self.model = 'plan' if kind == 'direct' else 'hermes/fixture'
@@ -195,7 +195,7 @@ def test_main_ref_move_after_start_check_refuses_before_native_agent(system, mon
     original_provision = model_team.provision
     started = []
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False): started.append(kind)
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None): started.append(kind)
         def close(self): pass
     def moved_before_provision(manager, base, identifier, ref):
         subprocess.run(['git', 'update-ref', 'refs/remotes/origin/main', new], cwd=p.root, check=True)
@@ -269,12 +269,14 @@ def test_team_rechecks_confirmed_base_before_launch(system, monkeypatch):
     assert not launched
 
 
-def test_detected_workspace_move_fails_worker_and_preserves_partial_response(console, monkeypatch):
+@pytest.mark.parametrize('cleanup_fails', [False, True])
+def test_detected_workspace_move_fails_worker_and_preserves_partial_response(console, monkeypatch, cleanup_fails):
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.cwd = Path(cwd); self.phase = 'ready'; self.error = None
             self.workspace_guard = workspace_guard
-            self.response = ''; self.deviation = False
+            self.workspace_alert_handler = workspace_alert_handler
+            self.response = ''; self.deviation = False; self.cleanup_failed = False
             self.model = 'plan' if kind == 'direct' else 'opencode/fixture'
         def snapshot(self):
             return dict(phase=self.phase, error=self.error, response=self.response, model=self.model, workspace_deviation=self.deviation)
@@ -283,10 +285,15 @@ def test_detected_workspace_move_fails_worker_and_preserves_partial_response(con
             if text.startswith('請根據以下'): self.response = 'partial summary'; return
             if self.kind == 'direct': self.response = 'review'; return
             assert self.workspace_guard
+            assert self.workspace_alert_handler
+            self.workspace_alert_handler('pending')
             (self.cwd / 'partial.txt').write_text('retained', encoding='utf8')
             self.response = 'partial answer'; self.deviation = True; self.phase = 'failed'
             self.error = '偵測到疑似工作目錄切換；請人工核對工作範圍及成果。'
-        def close(self): self.phase = 'stopped'
+        def close(self):
+            if self.deviation and cleanup_fails: self.cleanup_failed = True
+            if self.deviation: self.workspace_alert_handler('unconfirmed' if cleanup_fails else 'confirmed')
+            self.phase = 'stopped'
     monkeypatch.setattr(model_team, 'AgentSession', FakeAgent)
     monkeypatch.setattr('web.api.executable', lambda kind: 'fixture.exe')
     admin = login(console, 'administrator')
@@ -299,16 +306,22 @@ def test_detected_workspace_move_fails_worker_and_preserves_partial_response(con
         team = request(console, '/api/agents', session=admin)[1]['team']
         if team['phase'] in ('done', 'failed', 'cleanup_failed'): break
         time.sleep(.05)
-    assert team['phase'] == 'failed'
+    assert team['phase'] == ('cleanup_failed' if cleanup_fails else 'failed')
     row = team['assignments'][1]
     assert row['phase'] == 'failed' and row['workspace_scope'] == 'deviation_detected'
-    assert row['result'] == 'partial answer' and 'partial.txt' in row['changes']
+    assert row['result'] == 'partial answer'
+    alerts = request(console, '/api/workspace-alerts', session=admin)[1]['alerts']
+    assert len(alerts) == 1 and alerts[0]['stop'] == ('unconfirmed' if cleanup_fails else 'confirmed')
+    if cleanup_fails:
+        assert '停止紀錄未確認' in row['error']
+    else:
+        assert 'partial.txt' in row['changes']
 
 
 @pytest.mark.parametrize('empty_response', [False, True])
 def test_workspace_move_between_ready_and_stop_is_not_marked_done(console, monkeypatch, empty_response):
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.phase = 'ready'; self.error = None; self.response = ''; self.deviation = False
             self.model = 'plan' if kind == 'direct' else 'opencode/fixture'
         def snapshot(self):
@@ -340,7 +353,7 @@ def test_workspace_move_between_ready_and_stop_is_not_marked_done(console, monke
 
 def test_failed_native_work_preserves_and_reports_changes(console, monkeypatch):
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.cwd = Path(cwd); self.phase = 'ready'; self.error = None
             self.response = ''; self.model = 'plan' if kind == 'direct' else 'opencode/fixture'
         def snapshot(self): return dict(phase=self.phase,error=self.error,response=self.response,model=self.model)
@@ -397,7 +410,7 @@ def test_stop_does_not_wait_for_workspace_creation_or_start_native_agent(system,
     entered, release = threading.Event(), threading.Event()
     started = []
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False): started.append(kind)
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None): started.append(kind)
         def close(self): pass
     def slow_provision(manager, base, identifier, ref='HEAD'):
         entered.set()
@@ -439,8 +452,8 @@ def test_real_opencode_writes_only_fixture_worktree(system, monkeypatch):
             elif text.startswith('請根據以下'): self.response = 'Fixture summary.'
             else: self.response = 'Text review complete.'
         def close(self): self.phase = 'stopped'
-    def factory(kind, cwd, direct_config=None, workspace_guard=False):
-        return Planner() if kind == 'direct' else RealAgentSession(kind, cwd, workspace_guard=workspace_guard)
+    def factory(kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
+        return Planner() if kind == 'direct' else RealAgentSession(kind, cwd, workspace_guard=workspace_guard, workspace_alert_handler=workspace_alert_handler)
     monkeypatch.setattr(model_team, 'AgentSession', factory)
     configs = [dict(kind='direct',provider='fixture',base_url='',privacy='standard',models=['fixture']),
                dict(kind='opencode',provider='opencode',base_url='',privacy='',models=[''])]

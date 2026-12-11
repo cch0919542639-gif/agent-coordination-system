@@ -39,7 +39,10 @@ showed only its assigned worktree. A worktree is not an operating system sandbox
 
 ## Objective
 
-Determine and warn about workspace deviations; establish isolation before claiming confinement.
+Detect supported workspace-deviation signals, stop the affected worker, and
+surface an actionable warning for human review. Per user direction on
+2026-12-11, OS sandboxing is not a prerequisite for this lightweight workflow;
+do not claim confinement without establishing and testing it.
 
 ## Context
 
@@ -52,6 +55,9 @@ Follow the allowed and forbidden scopes and acceptance criteria above.
 ## Implementation Notes
 
 Preserve observable results; treat a worktree and warning signals as insufficient proof of confinement.
+The console warning is not a guaranteed external notification or delivery to a
+named person. Record real-event, process-stop, and three-agent verification
+separately from synthetic tests; unreported operations can be missed.
 
 ## Validation Steps
 

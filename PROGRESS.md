@@ -800,3 +800,53 @@ suite. The remaining three test the Windows-only native mock launcher; the
 substitution does not verify real resource sampling or Windows Jobs. The test
 adapter and complete output are retained in the validation task's evidence.
 GitHub PR #23 remains draft with no recorded independent review or CI status.
+
+## Workspace drift follow-up (2026-12-11)
+
+The task remains IN_PROGRESS. On Windows 11 Home with OpenCode CLI 2.2.0, a
+disposable same-account negative control confirmed that a working directory
+does not prevent external file access or child-process writes. Regression cases
+were added for supported explicit warning forms and non-matching text; this is
+not evidence of actual incident detection or OS isolation. See
+`coordination/delivery/opencode-workspace-drift-2026-12-11.md` for scope,
+evidence, the earlier policy rejection, independent review, and remaining
+acceptance work. The final scoped synthetic suite passed 126 tests with 2
+skipped using a fresh pytest temporary directory.
+
+Later on 2026-12-11, the user selected a lightweight warning-and-stop workflow
+without requiring a sandbox. A candidate also detects explicitly reported ACP
+locations lexically outside the assigned workspace, attempts to stop the
+affected worker, and distinguishes unconfirmed cleanup in the console. It
+does not provide complete monitoring or confirmed notification to a named
+human; independent review and live verification limits are recorded in the
+delivery report. The task and incident remain open.
+After review fixes, the scoped synthetic suite reported 131 passed and 2 skipped.
+
+Further opt-in tests used OpenCode 2.2.0 with an isolated synthetic model
+provider: an actual outside-location ACP update was detected in progress and
+the owned Job reached zero active processes. A separate injected-event probe
+also passed. These do not prove pre-operation prevention, no external process
+or credential access, or reproduction of the original worktree incident. An
+independently reviewed human-notification and acknowledgement proposal is in
+`coordination/delivery/workspace-drift-human-notification-plan-2026-12-11.md`;
+it is not implemented. The task and incident remain open.
+The final scoped Windows regression, with the two opt-in real-process tests
+enabled, reported 133 passed and 2 skipped.
+
+The subsequent alert candidate records supported deviation events and stop
+status in the private team recovery store, and lets the team-starting
+administrator acknowledge a specific stop state. An independent security
+review identified and prompted fixes for startup, acknowledgement and display
+races; see `coordination/delivery/workspace-drift-alerts-2026-12-11.md`.
+No external delivery is implemented. The underlying workspace incident and
+broader task remain open.
+The scoped Windows regression reported 175 passed and 2 skipped; after final
+alert-store changes, the affected tests passed 11 cases and were independently
+repeated.
+
+PR #25 scoped acceptance rechecked the exact candidate and found an alert UI
+refresh dependency on unrelated page requests. The alert now has an independent
+login-bound polling loop, reviewed separately with logout and stale-response
+tests. See `coordination/delivery/workspace-drift-pr25-closeout-2026-12-11.md`.
+The local alert feature is complete within its stated scope; the broader
+workspace-drift task and original incident remain open.

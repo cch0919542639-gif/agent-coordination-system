@@ -20,7 +20,7 @@ class Manager:
 
 class FakeAgent:
     instances = []
-    def __init__(self, kind, cwd, workspace_guard=False):
+    def __init__(self, kind, cwd, workspace_guard=False, workspace_alert_handler=None):
         self.kind = kind; self.cwd = cwd; self.guard = workspace_guard
         self.phase = 'ready'; self.error = None; self.model = 'model'
         self.response = ''; self.deviation = False; self.permission = None

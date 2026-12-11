@@ -61,3 +61,16 @@ in-scope work and denied out-of-scope read/write/delete attempts, including
 child processes and link escapes, followed by real ACP and team verification.
 The existing warning-only candidate is not this boundary. Do not label or ship
 it as isolation; the strict fix and live verification remain outstanding.
+
+## Scope update (2026-12-11)
+
+The user selected lightweight detection, stopping the affected worker, and
+human review instead of requiring an OS sandbox for the workflow. Do not claim
+confinement; actual event coverage and live team behavior still require
+verification. See `coordination/delivery/opencode-workspace-drift-2026-12-11.md`.
+
+Subsequent local-provider testing observed a real OpenCode 2.2.0 ACP outside
+location in an in-progress tool update and confirmed cleanup of the owned Job.
+This does not reproduce the original worktree change or establish that the
+operation was prevented, nor that no work exists outside the Job. The incident
+remains open; human notification and acknowledgement are still a plan.

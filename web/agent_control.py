@@ -37,6 +37,32 @@ def workspace_move_event(update):
     code = raw.get('code')
     return isinstance(code, str) and bool(WORKSPACE_MOVE.match(code))
 
+
+def workspace_location_event(update, cwd):
+    """Recognize explicitly reported absolute paths outside the assigned tree.
+
+    This is a lexical comparison of optional agent-reported metadata, not a
+    filesystem boundary or a check of symlinks, junctions, or unreported paths.
+    """
+    if not isinstance(update, dict) or update.get('sessionUpdate') not in ('tool_call', 'tool_call_update'):
+        return False
+    locations = update.get('locations')
+    if not isinstance(locations, list) or not isinstance(cwd, str) or not os.path.isabs(cwd):
+        return False
+    root = os.path.normcase(os.path.normpath(cwd))
+    for location in locations:
+        path = location.get('path') if isinstance(location, dict) else None
+        if (not isinstance(path, str) or not os.path.isabs(path) or '\0' in path
+                or (os.name == 'nt' and not os.path.splitdrive(path)[0])):
+            continue
+        target = os.path.normcase(os.path.normpath(path))
+        try:
+            if os.path.commonpath((root, target)) != root:
+                return True
+        except ValueError:  # Different Windows drives.
+            return True
+    return False
+
 AGENTS = {'opencode': 'OpenCode', 'hermes': 'Hermes', 'direct': '直接模型'}
 
 DIRECT_404_REASONS = {
@@ -109,7 +135,7 @@ def models_from_result(result):
 
 
 class AgentSession:
-    def __init__(self, agent, cwd, deadline=None, direct_config=None, workspace_guard=False):
+    def __init__(self, agent, cwd, deadline=None, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
         self.agent = agent; self.cwd = str(cwd); self.lock = threading.RLock()
         self.direct_config = direct_config
         self.privacy = (direct_config or {}).get('privacy', 'zdr') if agent == 'direct' else None
@@ -120,6 +146,7 @@ class AgentSession:
         self.method = None; self.session = None; self.response = ''; self.activity = []; self.turn = 0
         self.permission = None; self.pending = {}; self.next_id = 1
         self.workspace_guard = bool(workspace_guard); self.workspace_deviation = False
+        self.workspace_alert_handler = workspace_alert_handler; self.workspace_alert_error = False
         self.job = self.sock = self.listener = None; self.closed = False
         self.cleanup_done = threading.Event(); self.cleanup_done.set()
         self.cleanup_failed = False
@@ -136,7 +163,7 @@ class AgentSession:
         with self.lock:
             return dict(agent=self.agent, phase=self.phase, error=self.error, privacy=self.privacy, provider=self.provider, base_url=self.base_url, instance_id=self.instance_id, models=list(self.models),
                         model=self.model, response=self.response, activity=list(self.activity), workspace_deviation=getattr(self, 'workspace_deviation', False),
-                        cancel_status=getattr(self, 'cancel_status', None), cancel_turn=getattr(self, 'cancel_turn', None),
+                        workspace_alert_error=getattr(self, 'workspace_alert_error', False), cancel_status=getattr(self, 'cancel_status', None), cancel_turn=getattr(self, 'cancel_turn', None),
                         permission=self.permission and {k: self.permission[k] for k in ('title', 'details', 'options')})
 
     def _send(self, value):
@@ -234,10 +261,20 @@ class AgentSession:
                     update = params.get('update') or {}; kind = update.get('sessionUpdate')
                     if (getattr(self, 'workspace_guard', False) and self.agent == 'opencode'
                             and isinstance(self.session, str) and params.get('sessionId') == self.session
-                            and workspace_move_event(update)):
+                            and (workspace_move_event(update) or workspace_location_event(update, getattr(self, 'cwd', '')))):
                         self.workspace_deviation = True
-                        self.phase = 'failed'; self.error = '偵測到疑似工作目錄切換；請人工核對工作範圍及成果。'
+                        self.phase = 'failed'; self.error = '偵測到疑似工作範圍偏移；請人工核對工作範圍及成果。'
+                        handler = getattr(self, 'workspace_alert_handler', None)
+                        if handler:
+                            try: handler('pending')
+                            except Exception: self.workspace_alert_error = True
                         self._cleanup()
+                        if handler:
+                            try: handler('unconfirmed' if getattr(self, 'cleanup_failed', False) else 'confirmed')
+                            except Exception: self.workspace_alert_error = True
+                        if getattr(self, 'workspace_alert_error', False):
+                            self.error = ('偵測到疑似工作範圍偏移，告警保存及程序停止均未確認；請立即人工檢查。'
+                                          if getattr(self, 'cleanup_failed', False) else '偵測到疑似工作範圍偏移，但無法保存告警；請立即人工檢查程序與成果。')
                         return
                     if kind == 'agent_message_chunk':
                         content = update.get('content') or {}

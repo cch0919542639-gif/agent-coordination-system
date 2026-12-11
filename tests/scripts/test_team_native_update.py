@@ -14,7 +14,7 @@ from web import model_team
 def test_native_update_waits_for_cancel_and_keeps_workspace(console, monkeypatch):
     started = threading.Event()
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.cwd = Path(cwd); self.phase = 'ready'; self.error = None
             self.model = 'plan' if kind == 'direct' else 'opencode/fixture'; self.response = ''
             self.cancel_status = None; self.cancel_turn = None

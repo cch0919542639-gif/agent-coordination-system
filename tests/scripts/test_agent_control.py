@@ -147,6 +147,8 @@ def test_native_probe_verifies_artifact_and_cleanup_without_recording_private_ou
 @pytest.mark.parametrize('update', [
     {'sessionUpdate':'tool_call', 'toolName':'opencode_session_move'},
     {'sessionUpdate':'tool_call_update', 'toolName':'opencode_worktree_create'},
+    {'sessionUpdate':'tool_call', 'name':'opencode_worktree_create'},
+    {'sessionUpdate':'tool_call_update', 'rawInput':{'code':'  opencode_session_move({})'}},
     {'sessionUpdate':'tool_call', 'title':'execute', 'rawInput':{'code':'await opencode.session.move({directory:"private-secret"})'}},
     {'sessionUpdate':'tool_call', 'title':'execute', 'rawInput':{'code':'await opencode.worktree_create({name:"fixture"})'}},
 ])
@@ -159,7 +161,7 @@ def test_team_workspace_move_is_sticky_and_sanitized(update):
     agent._cleanup = lambda: None
     agent._message({'method':'session/update', 'params':{'sessionId':'fixture-session','update':update}})
     assert agent.workspace_deviation and agent.phase == 'failed'
-    assert '工作目錄切換' in agent.error and 'private-secret' not in agent.error
+    assert '工作範圍偏移' in agent.error and 'private-secret' not in agent.error
     agent._message({'method':'session/update', 'params':{'update':{'sessionUpdate':'agent_message_chunk', 'content':{'type':'text','text':'success'}}}})
     assert agent.phase == 'failed' and agent.response == 'partial'
 
@@ -167,6 +169,8 @@ def test_team_workspace_move_is_sticky_and_sanitized(update):
 def test_workspace_move_detection_does_not_claim_unknown_operations_safe():
     assert not agent_control.workspace_move_event({'sessionUpdate':'tool_call', 'title':'execute', 'rawInput':{'code':'await example()'}})
     assert not agent_control.workspace_move_event({'sessionUpdate':'tool_call_update', 'rawInput':{}})
+    assert not agent_control.workspace_move_event({'sessionUpdate':'agent_message_chunk', 'toolName':'opencode_session_move'})
+    assert not agent_control.workspace_move_event({'sessionUpdate':'tool_call', 'rawInput':{'code':'"opencode.session.move({})"'}})
     # Wrapped, indirect, or dynamic code is not verified by this detector.
     assert not agent_control.workspace_move_event({'sessionUpdate':'tool_call', 'rawInput':{'code':'let x = await opencode.session.move({})'}})
 
@@ -181,6 +185,52 @@ def test_workspace_move_from_other_session_does_not_fail_owned_session():
     event = {'sessionUpdate':'tool_call', 'toolName':'opencode_session_move'}
     agent._message({'method':'session/update', 'params':{'sessionId':'other', 'update':event}})
     assert agent.phase == 'running' and not agent.workspace_deviation
+
+
+def test_workspace_location_uses_path_components_and_ignores_unspecified_locations(tmp_path):
+    root = tmp_path / 'work'
+    outside = tmp_path / 'work-other' / 'private-secret'
+    def event(*paths):
+        return {'sessionUpdate': 'tool_call_update', 'locations': [{'path': str(p)} for p in paths]}
+    assert not agent_control.workspace_location_event(event(root / 'a.txt', 'relative.txt'), str(root))
+    assert agent_control.workspace_location_event(event(root / 'a.txt', outside), str(root))
+    assert agent_control.workspace_location_event(event(root / '..' / 'elsewhere'), str(root))
+    assert not agent_control.workspace_location_event({'sessionUpdate':'tool_call', 'locations':[None, {}, {'path':42}]}, str(root))
+    assert not agent_control.workspace_location_event({'sessionUpdate':'agent_message_chunk', 'locations':[{'path':str(outside)}]}, str(root))
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows path semantics')
+def test_workspace_location_windows_drive_unc_and_case():
+    def reported(path):
+        return {'sessionUpdate':'tool_call', 'locations':[{'path':path}]}
+    assert not agent_control.workspace_location_event(reported(r'c:\WORK\file.txt'), r'C:\work')
+    assert not agent_control.workspace_location_event(reported(r'\unqualified'), r'C:\work')
+    assert agent_control.workspace_location_event(reported(r'C:\work-other\file'), r'C:\work')
+    assert agent_control.workspace_location_event(reported(r'D:\work\file'), r'C:\work')
+    assert agent_control.workspace_location_event(reported(r'\\server\share\file'), r'C:\work')
+
+
+@pytest.mark.parametrize('stop_fails', [False, True])
+def test_workspace_location_stops_owned_job_and_preserves_warning(tmp_path, stop_fails):
+    class Job:
+        stopped = closed = False
+        def stop(self):
+            self.stopped = True
+            if stop_fails: raise OSError('private-secret')
+        def close(self): self.closed = True
+    agent = agent_control.AgentSession.__new__(agent_control.AgentSession)
+    agent.lock = threading.RLock(); agent.closed = False; agent.agent = 'opencode'
+    agent.cwd = str(tmp_path / 'assigned'); agent.session = 'owned'
+    agent.workspace_guard = True; agent.workspace_deviation = False
+    agent.phase = 'running'; agent.error = None; agent.response = 'partial'; agent.activity = []
+    agent.sock = agent.listener = None; agent.job = Job(); job = agent.job
+    agent.cleanup_done = threading.Event(); agent.cleanup_done.set(); agent.cleanup_failed = False
+    event = {'sessionUpdate':'tool_call', 'locations':[{'path':str(tmp_path / 'private-secret')}]}
+    agent._message({'method':'session/update', 'params':{'sessionId':'owned', 'update':event}})
+    assert agent.workspace_deviation and agent.phase == 'failed' and agent.response == 'partial'
+    assert job.stopped and job.closed and agent.cleanup_done.is_set()
+    assert agent.cleanup_failed is stop_fails and 'private-secret' not in agent.error
+    assert ('無法確認' in agent.error) is stop_fails
 
 
 def test_direct_execution_permission_reply_is_once_only_and_bounded():
@@ -1057,6 +1107,134 @@ for line in sys.stdin:
         agent.close()
 
 
+def isolate_opencode_probe_environment(tmp_path, monkeypatch):
+    for name in set(os.environ) - set(agent_bridge.native_environment(os.environ)):
+        monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):
+        if name.upper().startswith('OPENCODE_'): monkeypatch.delenv(name, raising=False)
+    for name in ('XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'):
+        value = tmp_path / name; value.mkdir(); monkeypatch.setenv(name, str(value))
+
+
+def opencode_probe_member_names(job):
+    import ctypes
+    from worker_process_guard import kernel32
+    query = kernel32().QueryFullProcessImageNameW
+    query.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_uint32)]
+    query.restype = ctypes.c_int
+    names = []
+    for handle in job.members.values():
+        buffer = ctypes.create_unicode_buffer(32768); size = ctypes.c_uint32(len(buffer))
+        assert query(handle, 0, buffer, ctypes.byref(size))
+        names.append(Path(buffer.value).name.lower())
+    return names
+
+
+@pytest.mark.skipif(os.name != 'nt' or os.environ.get('CODEX_REAL_OPENCODE_PROCESS_TEST') != '1', reason='explicit real-process probe only')
+def test_real_opencode_owned_process_stops_on_synthetic_drift_event(tmp_path, monkeypatch):
+    from worker_process_guard import creation_time
+    binary = agent_control.executable('opencode')
+    if not binary: pytest.skip('OpenCode desktop CLI not installed')
+    isolate_opencode_probe_environment(tmp_path, monkeypatch)
+    monkeypatch.setattr(agent_control, 'executable', lambda name: binary)
+    agent = agent_control.AgentSession('opencode', tmp_path, workspace_guard=True)
+    try:
+        state = wait_for(lambda: (s if (s := agent.snapshot())['phase'] in ('ready', 'failed') else None), 35)
+        assert state['phase'] == 'ready', state['error']
+        job = agent.job
+        job.retain_members()
+        identities = [(job.pid, job.creation_time)] + [(pid, creation_time(handle)) for pid, handle in job.members.items()]
+        # Check that at least two owned OpenCode processes were observed.
+        assert opencode_probe_member_names(job).count('opencode-cli.exe') >= 2
+        agent._message({'method':'session/update', 'params':{'sessionId':agent.session, 'update':{
+            'sessionUpdate':'tool_call', 'locations':[{'path':str(tmp_path.parent / 'synthetic-outside')}]}}})
+        assert agent.cleanup_done.wait(10) and not agent.cleanup_failed
+        assert agent.snapshot()['workspace_deviation'] and agent.snapshot()['phase'] == 'failed'
+        assert all(identity_state(pid, created) in ('missing', 'exited') for pid, created in identities)
+    finally:
+        agent.close()
+
+
+@pytest.mark.skipif(os.name != 'nt' or os.environ.get('CODEX_REAL_OPENCODE_PROCESS_TEST') != '1', reason='explicit real-process probe only')
+def test_real_opencode_reports_fixture_outside_location(tmp_path, monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from worker_process_guard import creation_time
+    from web.team_recovery_store import TeamRecoveryStore
+    binary = agent_control.executable('opencode')
+    if not binary: pytest.skip('OpenCode desktop CLI not installed')
+    assigned = tmp_path / 'assigned'; assigned.mkdir()
+    outside = tmp_path / 'outside.txt'; outside.write_text('synthetic', encoding='utf-8')
+    calls = []
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_): pass
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            calls.append((self.path, request.get('model')))
+            args = json.dumps({'path':str(outside)})
+            chunk = {'id':'fixture', 'object':'chat.completion.chunk', 'created':1, 'model':'fixture', 'choices':[
+                {'index':0,'delta':{'role':'assistant','tool_calls':[{'index':0,'id':'fixture-call','type':'function',
+                 'function':{'name':'read','arguments':args}}]},'finish_reason':None}]}
+            done = {'id':'fixture', 'object':'chat.completion.chunk', 'created':1, 'model':'fixture', 'choices':[
+                {'index':0,'delta':{},'finish_reason':'tool_calls'}]}
+            data = ''.join('data: ' + json.dumps(x) + '\n\n' for x in (chunk, done)) + 'data: [DONE]\n\n'
+            encoded = data.encode(); self.send_response(200); self.send_header('Content-Type','text/event-stream')
+            self.send_header('Content-Length',str(len(encoded))); self.end_headers(); self.wfile.write(encoded)
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    config = {'model':'fixture/fixture', 'permissions':[{'action':'*','resource':'*','effect':'allow'}],
+              'providers':{'fixture':{'name':'Fixture', 'package':'@opencode/ai/providers/openai-compatible',
+                'settings':{'baseURL':f'http://127.0.0.1:{server.server_port}/v1'},
+                'models':{'fixture':{'capabilities':{'tools':True,'input':['text'],'output':['text']},
+                                     'limit':{'context':32768,'output':8192}}}}}}
+    bridge = tmp_path / 'web'; bridge.mkdir()
+    original = (ROOT / 'web' / 'agent_bridge.py').read_text(encoding='utf-8')
+    needle = "OPENCODE_CONSOLE_CONFIG = {'model': 'opencode/big-pickle',\n                           'permissions': [{'action': '*', 'resource': '*', 'effect': 'allow'}]}"
+    assert original.count(needle) == 1
+    (bridge / 'agent_bridge.py').write_text(original.replace(needle, 'OPENCODE_CONSOLE_CONFIG = ' + repr(config)), encoding='utf-8')
+    isolate_opencode_probe_environment(tmp_path, monkeypatch)
+    monkeypatch.setattr(agent_control, 'ROOT', tmp_path)
+    monkeypatch.setattr(agent_control, 'executable', lambda name: binary)
+    observed = []
+    remaining = []
+    original_stop = agent_control.JobProcess.stop
+    def observe_stop(job, *args, **kwargs):
+        result = original_stop(job, *args, **kwargs)
+        remaining.append(job.active_processes())
+        return result
+    monkeypatch.setattr(agent_control.JobProcess, 'stop', observe_stop)
+    original_message = agent_control.AgentSession._message
+    def observe(self, message):
+        params = message.get('params') or {}; update = params.get('update') or {}
+        if (message.get('method') == 'session/update' and params.get('sessionId') == self.session
+                and agent_control.workspace_location_event(update, self.cwd)):
+            observed.append((update.get('sessionUpdate'), update.get('status')))
+        return original_message(self, message)
+    monkeypatch.setattr(agent_control.AgentSession, '_message', observe)
+    storage = tmp_path / 'alerts'; storage.mkdir()
+    alert_store = TeamRecoveryStore(storage, lambda *args, **kwargs: None)
+    handler = lambda status: alert_store.workspace_alert('owner', 'project', 'fixture-team', 0, 'a' * 32, status)
+    agent = agent_control.AgentSession('opencode', assigned, workspace_guard=True, workspace_alert_handler=handler)
+    try:
+        state = wait_for(lambda: (s if (s := agent.snapshot())['phase'] in ('ready', 'failed') else None), 35)
+        assert state['phase'] == 'ready' and state['model'] == 'fixture/fixture', state['error']
+        job = agent.job; job.retain_members()
+        identities = [(job.pid, job.creation_time)] + [(pid, creation_time(handle)) for pid, handle in job.members.items()]
+        assert opencode_probe_member_names(job).count('opencode-cli.exe') >= 2
+        agent.prompt('Use the read tool for the synthetic test file.')
+        state = wait_for(lambda: (s if (s := agent.snapshot())['phase'] in ('ready', 'failed') else None), 40)
+        assert calls and all(path == '/v1/chat/completions' and model == 'fixture' for path, model in calls)
+        assert observed and observed[0][0] in ('tool_call', 'tool_call_update')
+        print('Observed ACP event type/status:', observed[0])
+        assert state['workspace_deviation'] and state['phase'] == 'failed'
+        assert agent.cleanup_done.wait(10) and not agent.cleanup_failed
+        assert remaining == [0]
+        assert all(identity_state(pid, created) in ('missing', 'exited') for pid, created in identities)
+        alerts, _ = TeamRecoveryStore(storage, lambda *args, **kwargs: None).workspace_alerts('owner', 'project')
+        assert len(alerts) == 1 and alerts[0]['stop'] == 'confirmed' and not alerts[0]['acknowledged_at']
+    finally:
+        agent.close(); server.shutdown(); server.server_close()
+
+
 @pytest.mark.skipif(os.name != 'nt', reason='Windows owned Job')
 def test_real_opencode_session_discovers_models_without_model_request(tmp_path, monkeypatch):
     binary = agent_control.executable('opencode')
@@ -1096,7 +1274,7 @@ class Element {
 const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
 const requests=[],ctx={AbortController,Date,Set,Number,JSON,Error,
  document:{hidden:false,getElementById:get,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(){}},
- clearTimeout(){},setTimeout(){return 1;},fetch(path,opts){return new Promise(resolve=>requests.push({path,opts,resolve}));}};
+ clearTimeout(){},setTimeout(){return 1;},fetch(path,opts){if(path==='/api/workspace-alerts')return Promise.resolve({ok:true,status:200,json:async()=>({alerts:[],truncated:false})});return new Promise(resolve=>requests.push({path,opts,resolve}));}};
 get('action').value='resource.probe';vm.createContext(ctx);vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const ready={agent:'opencode',phase:'ready',model:'opencode/example',models:[{id:'opencode/example',name:'Example'}],response:'',activity:[]};

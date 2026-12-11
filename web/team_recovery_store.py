@@ -13,6 +13,8 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import secrets
+from datetime import datetime, timezone
 from .direct_model_bridge import provider_endpoint
 
 
@@ -178,10 +180,12 @@ class TeamRecoveryStore:
                 if version not in (0, 1): raise RecoveryError('invalid store')
                 db.execute('CREATE TABLE IF NOT EXISTS teams (owner TEXT NOT NULL, project TEXT NOT NULL, team TEXT NOT NULL, revision INTEGER NOT NULL, payload BLOB NOT NULL, PRIMARY KEY(owner,project,team))')
                 db.execute('CREATE TABLE IF NOT EXISTS console_native_fences (marker TEXT PRIMARY KEY, state TEXT NOT NULL)')
+                db.execute('CREATE TABLE IF NOT EXISTS workspace_alerts (id TEXT PRIMARY KEY, owner TEXT NOT NULL, project TEXT NOT NULL, team TEXT NOT NULL, worker INTEGER NOT NULL, incident TEXT NOT NULL, created TEXT NOT NULL, stop TEXT NOT NULL, acknowledged_by TEXT, acknowledged_at TEXT, acknowledged_stop TEXT, UNIQUE(owner,project,team,worker,incident))')
+                db.execute('CREATE TABLE IF NOT EXISTS workspace_alert_acknowledgements (alert_id TEXT NOT NULL, actor TEXT NOT NULL, at TEXT NOT NULL, stop TEXT NOT NULL)')
                 if version == 0: db.execute('PRAGMA user_version=1')
         except (sqlite3.Error, OSError): raise RecoveryError('store unavailable') from None
 
-    def _connect(self):
+    def _connect(self, timeout=5):
         try:
             self.private_check(self.root)
             if self.path.exists():
@@ -190,13 +194,55 @@ class TeamRecoveryStore:
         except RecoveryError: raise
         except Exception: raise RecoveryError('private storage unavailable') from None
         if self.path.is_symlink() or (self.path.exists() and self.path.resolve() != self.path): raise RecoveryError('invalid store')
-        db = sqlite3.connect(self.path, timeout=5)
+        db = sqlite3.connect(self.path, timeout=timeout)
         try:
             db.execute('PRAGMA synchronous=FULL')
             db.execute('PRAGMA secure_delete=ON')
         except Exception:
             db.close(); raise
         return db
+
+    def workspace_alert(self, user, project, team, worker, incident, stop='pending'):
+        """Idempotently record a fixed, path-free alert and its cleanup outcome."""
+        owner, project_key = _identity(user, project)
+        if (not isinstance(team, str) or not _RUN.fullmatch(team) or type(worker) is not int
+                or not 0 <= worker < 6 or not isinstance(incident, str) or not re.fullmatch(r'[0-9a-f]{32}', incident)
+                or stop not in ('pending', 'confirmed', 'unconfirmed')):
+            raise RecoveryError('invalid alert')
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with closing(self._connect(timeout=.2)) as db, db:
+                db.execute('INSERT OR IGNORE INTO workspace_alerts VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                           (secrets.token_hex(16), owner, project_key, team, worker, incident, now, 'pending', None, None, None))
+                if not db.execute('SELECT 1 FROM workspace_alerts WHERE owner=? AND project=? AND team=? AND worker=? AND incident=?', (owner, project_key, team, worker, incident)).fetchone():
+                    raise RecoveryError('alert unavailable')
+                if stop != 'pending':
+                    db.execute("UPDATE workspace_alerts SET stop=? WHERE owner=? AND project=? AND team=? AND worker=? AND incident=? AND stop='pending'",
+                               (stop, owner, project_key, team, worker, incident))
+        except (sqlite3.Error, OSError): raise RecoveryError('alert unavailable') from None
+
+    def workspace_alerts(self, user, project):
+        owner, project_key = _identity(user, project)
+        try:
+            with closing(self._connect()) as db:
+                rows = db.execute('SELECT id,team,worker,created,stop,acknowledged_by,acknowledged_at,acknowledged_stop FROM workspace_alerts WHERE owner=? AND project=? ORDER BY (acknowledged_stop IS stop),created DESC,id DESC LIMIT 101', (owner, project_key)).fetchall()
+                outstanding = db.execute('SELECT count(*) FROM workspace_alerts WHERE owner=? AND project=? AND acknowledged_stop IS NOT stop', (owner, project_key)).fetchone()[0]
+            keys = ('id', 'team', 'worker', 'created', 'stop', 'acknowledged_by', 'acknowledged_at', 'acknowledged_stop')
+            return [dict(zip(keys, row)) for row in rows[:100]], outstanding > 100
+        except (sqlite3.Error, OSError): raise RecoveryError('alert unavailable') from None
+
+    def acknowledge_workspace_alert(self, user, project, alert_id, expected_stop):
+        owner, project_key = _identity(user, project)
+        if not isinstance(alert_id, str) or not re.fullmatch(r'[0-9a-f]{32}', alert_id) or expected_stop not in ('pending', 'confirmed', 'unconfirmed'): raise RecoveryError('invalid alert')
+        try:
+            with closing(self._connect()) as db, db:
+                now = datetime.now(timezone.utc).isoformat()
+                changed = db.execute("UPDATE workspace_alerts SET acknowledged_by=?, acknowledged_at=?, acknowledged_stop=stop WHERE id=? AND owner=? AND project=? AND stop=? AND acknowledged_stop IS NOT stop",
+                    (user, now, alert_id, owner, project_key, expected_stop)).rowcount
+                if changed:
+                    db.execute('INSERT INTO workspace_alert_acknowledgements SELECT id,?, ?,stop FROM workspace_alerts WHERE id=? AND owner=? AND project=?', (user, now, alert_id, owner, project_key))
+                return changed == 1
+        except (sqlite3.Error, OSError): raise RecoveryError('alert unavailable') from None
 
     def acquire_lease(self, user, project, team_id):
         """Acquire a non-inheritable OS lock shared by the original run and resume."""
