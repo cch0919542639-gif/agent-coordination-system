@@ -76,13 +76,42 @@ const box=new Element('section'), requests=[];
 const ctx={session:{role:'administrator'},alertGeneration:0,$:()=>box,node:(tag,text)=>new Element(tag,text),window:{confirm:()=>true},api:()=>new Promise(resolve=>requests.push(resolve))};
 vm.createContext(ctx);
 const source=fs.readFileSync(process.argv[2],'utf8');
-vm.runInContext(source.slice(source.indexOf('async function refreshWorkspaceAlerts()'),source.indexOf('function signedIn(')),ctx);
+vm.runInContext(source.slice(source.indexOf('async function refreshWorkspaceAlerts('),source.indexOf('function signedIn(')),ctx);
 (async()=>{
  const first=ctx.refreshWorkspaceAlerts(), second=ctx.refreshWorkspaceAlerts();
  requests[1]({alerts:[],truncated:true}); await second;
  assert.equal(box.hidden,false); assert(box.children.some(x=>x.textContent.includes('最近 100')));
  requests[0]({alerts:[],truncated:false}); await first; assert.equal(box.hidden,false);
  const third=ctx.refreshWorkspaceAlerts(); requests[2]({alerts:[],truncated:false}); await third; assert.equal(box.hidden,true);
+})().catch(e=>{console.error(e);process.exitCode=1});
+''', encoding='utf-8')
+    subprocess.run([node, str(script), str(ROOT / 'web/static/app.js')], check=True, timeout=10, capture_output=True)
+
+
+def test_alert_poll_runs_when_page_hangs_and_stops_on_logout(tmp_path):
+    node = shutil.which('node')
+    if not node: pytest.skip('Node required')
+    script = tmp_path / 'alert-poll.cjs'
+    script.write_text(r'''
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+class E {constructor(){this.children=[];this.listeners={};this._value='';this.hidden=false;this.disabled=false;this.dataset={};this.textContent=''}
+ get value(){return this._value} set value(v){this._value=v} get options(){return this.children}
+ append(...v){this.children.push(...v)} replaceChildren(...v){this.children=v} addEventListener(n,f){this.listeners[n]=f} setAttribute(){} removeAttribute(){} focus(){} }
+const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,new E());return nodes.get(id)}, timers=[], requests=[];
+let count=0, held;
+const ctx={AbortController,Date,Set,Number,JSON,Error,document:{hidden:false,getElementById:get,createElement:()=>new E(),querySelectorAll:()=>[],addEventListener(){}},
+ clearTimeout(id){if(id)id.cancel=true},setTimeout(fn,ms){let t={fn,ms,cancel:false};timers.push(t);return t},
+ fetch(path){requests.push(path);if(path==='/api/session')return Promise.resolve({ok:true,json:async()=>({username:'owner',role:'administrator',csrf:'x'})});
+ if(path==='/api/workspace-alerts'){count++;if(count===3)return new Promise(resolve=>held=resolve);
+ return Promise.resolve({ok:true,json:async()=>({alerts:[{id:'a',team:'team',worker:0,created:'now',stop:'pending',acknowledged_stop:null}],truncated:false})})}
+ return new Promise(()=>{});}};
+get('action').value='resource.probe';vm.createContext(ctx);vm.runInContext(fs.readFileSync(process.argv[2],'utf8'),ctx);
+const tick=()=>new Promise(r=>setImmediate(r));
+(async()=>{await tick();await tick();assert(requests.some(x=>x.startsWith('/api/view')));assert.equal(count,1);assert.equal(get('workspace-alerts').hidden,false);
+ vm.runInContext('teamBusy=true',ctx);let poll=timers.find(x=>x.ms===5000&&!x.cancel);assert(poll);poll.fn();await tick();await tick();assert.equal(count,2);
+ poll=timers.filter(x=>x.ms===5000&&!x.cancel).at(-1);poll.fn();await tick();assert.equal(count,3);
+ vm.runInContext('signedOut()',ctx);held({ok:true,json:async()=>({alerts:[{team:'old',worker:0,stop:'pending',acknowledged_stop:null}],truncated:false})});await tick();await tick();
+ assert.equal(get('workspace-alerts').hidden,true);assert.equal(get('workspace-alerts').children.length,0);
 })().catch(e=>{console.error(e);process.exitCode=1});
 ''', encoding='utf-8')
     subprocess.run([node, str(script), str(ROOT / 'web/static/app.js')], check=True, timeout=10, capture_output=True)

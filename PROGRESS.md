@@ -843,3 +843,10 @@ broader task remain open.
 The scoped Windows regression reported 175 passed and 2 skipped; after final
 alert-store changes, the affected tests passed 11 cases and were independently
 repeated.
+
+PR #25 scoped acceptance rechecked the exact candidate and found an alert UI
+refresh dependency on unrelated page requests. The alert now has an independent
+login-bound polling loop, reviewed separately with logout and stale-response
+tests. See `coordination/delivery/workspace-drift-pr25-closeout-2026-12-11.md`.
+The local alert feature is complete within its stated scope; the broader
+workspace-drift task and original incident remain open.

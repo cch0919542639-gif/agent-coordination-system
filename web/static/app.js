@@ -18,7 +18,7 @@ let agentPromptSent = {}, directCatalogGeneration = 0, directRenderedInstance = 
 let teamRows = [], teamBusy = false, credentialBusy = false, teamActionError = '', teamResultsSignature = '', teamActionGeneration = 0, teamWorkspace = null;
 let teamPendingUpdate = null;
 let teamHistoryGeneration = 0;
-let alertGeneration = 0;
+let alertGeneration = 0, alertTimer = null, alertAbort = null;
 let teamResumeSource = null, teamResumeRequest = null;
 let timer = null, pending = null, generation = 0, plan = null, actionBusy = false, revision = 0, authGeneration = 0;
 const staleWorkspaceMessage = '專案版本已改變；請重新確認來源專案及版本。';
@@ -75,15 +75,16 @@ function signedOut() {
   clearPlan(); $('console').hidden = true; $('login').hidden = false; $('token').value = '';
   $('action-result').textContent = ''; $('action-result').hidden = true; $('confirm').hidden = true;
   $('content').replaceChildren(); eventRows = []; cursor = 0; $('username').focus();
-  alertGeneration++; $('workspace-alerts').replaceChildren(); $('workspace-alerts').hidden = true;
+  alertGeneration++; clearTimeout(alertTimer); if (alertAbort) alertAbort.abort(); alertAbort = null;
+  $('workspace-alerts').replaceChildren(); $('workspace-alerts').hidden = true;
 }
-async function refreshWorkspaceAlerts() {
+async function refreshWorkspaceAlerts(signal) {
   const current = session;
   if (!current || current.role !== 'administrator') return;
   const version = ++alertGeneration;
   const box = $('workspace-alerts');
   try {
-    const data = await api('/api/workspace-alerts');
+    const data = await api('/api/workspace-alerts', undefined, signal);
     if (session !== current || version !== alertGeneration) return;
     const pendingAlerts = data.alerts.filter(item => item.acknowledged_stop !== item.stop);
     box.replaceChildren(); box.hidden = !pendingAlerts.length && !data.truncated;
@@ -106,10 +107,22 @@ async function refreshWorkspaceAlerts() {
     if (session === current && version === alertGeneration) { box.hidden = false; box.replaceChildren(node('p', '無法讀取工作範圍告警；請檢查私人儲存狀態。', 'error')); }
   }
 }
+function pollWorkspaceAlerts() {
+  const current = session;
+  if (!current || current.role !== 'administrator') return;
+  const controller = new AbortController(); alertAbort = controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  refreshWorkspaceAlerts(controller.signal).finally(() => {
+    clearTimeout(timeout);
+    if (alertAbort === controller) alertAbort = null;
+    if (session === current) alertTimer = setTimeout(pollWorkspaceAlerts, 5000);
+  });
+}
 function signedIn(data) {
+  clearTimeout(alertTimer); if (alertAbort) alertAbort.abort(); alertAbort = null;
   authGeneration++; session = data; $('login').hidden = true; $('console').hidden = false;
   $('identity').textContent = data.username; $('role').textContent = {viewer:'Viewer · 檢視',operator:'Operator · 操作',administrator:'Administrator · 管理'}[data.role];
-  $('token').value = ''; $('login-error').textContent = ''; navigate('overview');
+  $('token').value = ''; $('login-error').textContent = ''; pollWorkspaceAlerts(); navigate('overview');
 }
 function schedule() { clearTimeout(timer); if (session) timer = setTimeout(refresh, document.hidden ? 60000 : view === 'agents' ? 2000 : 5000); }
 function navigate(name) {
@@ -224,7 +237,7 @@ async function refresh() {
   $('previous').disabled = true; $('next').disabled = true;
   try {
     const data = await api(view === 'agents' ? '/api/agents' : `/api/view?name=${view}&offset=${offset}&after=${cursor}&limit=50`, undefined, controller.signal);
-    if (current === generation && session) { showError(''); if (view === 'agents') renderAgents(data); else render(data); if (session.role === 'administrator') refreshWorkspaceAlerts(); }
+    if (current === generation && session) { showError(''); if (view === 'agents') renderAgents(data); else render(data); }
   } catch (error) { if (error.name !== 'AbortError' && current === generation && session) { showError(error.message); $('connection').textContent = '更新失敗 · 保留上次資料'; } }
   finally { if (pending === controller) { pending = null; $('refresh').disabled = false; $('previous').disabled = false; $('next').disabled = false; schedule(); } }
 }
