@@ -564,6 +564,24 @@ class Handler(BaseHTTPRequestHandler):
                     thread = ''
                 return self.reply(200, dict(agents=inventory(), sessions={k: v.snapshot() for k, v in sessions.items()}, codex_thread=thread,
                                             team=app.model_teams[sid].snapshot() if sid in app.model_teams else None))
+            if route in ('/api/workspace-alerts', '/api/workspace-alerts/ack'):
+                if ROLES[session['role']] < 2: raise Refused(403)
+                if parsed.query or (route.endswith('/ack') and self.command != 'POST') or (not route.endswith('/ack') and self.command != 'GET'): raise Refused()
+                if app.recovery_store is None and app.recovery_factory:
+                    try: app.recovery_store = app.recovery_factory(False)
+                    except Exception: raise Refused(503) from None
+                if app.recovery_store is None:
+                    if self.command == 'POST': raise Refused(503)
+                    return self.reply(200, {'alerts': [], 'truncated': False})
+                try:
+                    if self.command == 'GET':
+                        alerts, truncated = app.recovery_store.workspace_alerts(session['username'], app.recovery_project)
+                        return self.reply(200, {'alerts': alerts, 'truncated': truncated})
+                    shape(body, {'id', 'stop'})
+                    if not app.recovery_store.acknowledge_workspace_alert(session['username'], app.recovery_project, body['id'], body['stop']): raise Refused(409)
+                    return self.reply(200, {'acknowledged': True})
+                except Refused: raise
+                except Exception: raise Refused(503) from None
             if route == '/api/team/history' and self.command == 'GET':
                 if ROLES[session['role']] < 2: raise Refused(403)
                 query = parse_qs(parsed.query, keep_blank_values=True, max_num_fields=1, strict_parsing=True) if parsed.query else {}
@@ -724,7 +742,8 @@ class Handler(BaseHTTPRequestHandler):
                     controller.native_executor_factory = lambda index: NativeResumeExecutor(
                         app.p.workspace, base_sha,
                         lambda: app.begin_successor_fence(sid, controller, index),
-                        app.finish_successor_fence)
+                        app.finish_successor_fence,
+                        lambda status, incident=secrets.token_hex(16): app.recovery_store.workspace_alert(session['username'], app.recovery_project, run.team, index, incident, status))
                     def auto_handoff(index):
                         from .team_native_handoff import DurableStoppedReceipt
                         from .team_workspace import base_revision as handoff_base_revision

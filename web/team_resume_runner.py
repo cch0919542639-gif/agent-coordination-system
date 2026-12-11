@@ -77,11 +77,12 @@ class DirectResumeExecutor:
 
 class NativeResumeExecutor:
     """Owned native successor; callbacks provide the caller's durable fences."""
-    def __init__(self, manager, base_sha, begin_fence, finish_fence):
+    def __init__(self, manager, base_sha, begin_fence, finish_fence, alert_handler=None):
         self.manager = manager
         self.base_sha = base_sha
         self.begin_fence = begin_fence
         self.finish_fence = finish_fence
+        self.alert_handler = alert_handler
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
         self.cleanup_done = threading.Event()
@@ -136,7 +137,7 @@ class NativeResumeExecutor:
             with self.lock:
                 if self.cancelled.is_set(): raise ResumeExecutionError('Recovery stopped.')
                 constructor_entered = True
-                agent = AgentSession(worker['kind'], path, workspace_guard=worker['kind'] == 'opencode')
+                agent = AgentSession(worker['kind'], path, workspace_guard=worker['kind'] == 'opencode', workspace_alert_handler=self.alert_handler if worker['kind'] == 'opencode' else None)
                 self.agent = agent
             state = self._ready(agent, 125)
             requested = worker.get('model')
@@ -158,6 +159,7 @@ class NativeResumeExecutor:
                     done = getattr(agent, 'cleanup_done', None)
                     confirmed = (done is not None and done.wait(10)
                                  and getattr(agent, 'cleanup_failed', None) is False
+                                 and not getattr(agent, 'workspace_alert_error', False)
                                  and getattr(agent, 'closed', False) and getattr(agent, 'job', object()) is None)
                     if confirmed:
                         state = agent.snapshot()

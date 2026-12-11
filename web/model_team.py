@@ -279,7 +279,7 @@ class ModelTeam:
                         except Exception: failed = True; journal_failed = True
                         agent.close()
                         done = getattr(agent, 'cleanup_done', None)
-                        if (done is not None and not done.wait(10)) or getattr(agent, 'cleanup_failed', False):
+                        if (done is not None and not done.wait(10)) or getattr(agent, 'cleanup_failed', False) or getattr(agent, 'workspace_alert_error', False):
                             failed = True
                             if i < len(getattr(self, 'assignments', [])) and self.assignments[i]['kind'] != 'direct': self.invalidate_workspace(i, after_cancel=True)
                             continue
@@ -361,7 +361,7 @@ class ModelTeam:
             except Exception: failed = True
             agent.close()
             done = getattr(agent, 'cleanup_done', None)
-            if (done is not None and not done.wait(10)) or getattr(agent, 'cleanup_failed', False):
+            if (done is not None and not done.wait(10)) or getattr(agent, 'cleanup_failed', False) or getattr(agent, 'workspace_alert_error', False):
                 raise ValueError('無法確認 Agent 程序已停止。')
             if failed: raise ValueError('無法保存程序停止狀態。')
             self.complete_operation(op)
@@ -499,7 +499,8 @@ class ModelTeam:
                     if kind == 'direct':
                         agent = AgentSession('direct', self.root, direct_config=config)
                     elif kind == 'opencode':
-                        agent = AgentSession(kind, path, workspace_guard=True)
+                        alert_handler = (lambda status, index=i, incident=secrets.token_hex(16): self.recovery_store.workspace_alert(self.recovery_user, self.recovery_project, self.instance_id, index, incident, status)) if self.recovery_store else None
+                        agent = AgentSession(kind, path, workspace_guard=True, workspace_alert_handler=alert_handler)
                     else:
                         agent = AgentSession(kind, path)
                     self.agents.append(agent)
@@ -549,10 +550,12 @@ class ModelTeam:
                 except Exception:
                     if self.cancelled.is_set(): return
                     state = agent.snapshot()
+                    stop_unconfirmed = False
                     if self.assignments[i]['kind'] != 'direct':
                         try:
                             self.stop_worker(agent)
                         except Exception:
+                            stop_unconfirmed = True
                             self.invalidate_workspace(i)
                         else:
                             try: self.collect_workspace(i)
@@ -563,7 +566,11 @@ class ModelTeam:
                         if self.cancelled.is_set(): return
                         row.update(phase='failed', error='無法送出子任務。')
                         if state.get('workspace_deviation'):
-                            row.update(workspace_scope='deviation_detected', result=state.get('response') or '', error='偵測到疑似工作目錄切換；請人工核對工作範圍及成果。')
+                            warning = ('偵測到疑似工作範圍偏移，告警保存及程序停止均未確認；請立即人工檢查。' if state.get('workspace_alert_error') and getattr(agent, 'cleanup_failed', False) else
+                                       '偵測到疑似工作範圍偏移，但無法保存告警；請立即人工檢查程序與成果。' if state.get('workspace_alert_error') else
+                                       '偵測到疑似工作範圍偏移，且程序停止或停止紀錄未確認；請立即人工檢查。'
+                                       if stop_unconfirmed else '偵測到疑似工作範圍偏移；請人工核對工作範圍及成果。')
+                            row.update(workspace_scope='deviation_detected', result=state.get('response') or '', error=warning)
                 else:
                     with self.lock: self.assignments[i]['phase'] = 'running'
                     submitted.append((i, agent))
@@ -585,7 +592,7 @@ class ModelTeam:
                     if self.assignments[i]['kind'] != 'direct':
                         self.stop_worker(agent)
                         if agent.snapshot().get('workspace_deviation'):
-                            raise ValueError('偵測到疑似工作目錄切換；請人工核對工作範圍及成果。')
+                            raise ValueError('偵測到疑似工作範圍偏移；請人工核對工作範圍及成果。')
                     if self.assignments[i]['kind'] != 'direct': self.collect_workspace(i)
                     with self.lock:
                         if self.cancelled.is_set(): return
@@ -598,10 +605,12 @@ class ModelTeam:
                     with self.lock:
                         if self.cancelled.is_set(): return
                     state = agent.snapshot()
+                    stop_unconfirmed = False
                     if self.assignments[i]['kind'] != 'direct':
                         try:
                             self.stop_worker(agent)
                         except Exception:
+                            stop_unconfirmed = True
                             self.invalidate_workspace(i)
                         else:
                             try: self.collect_workspace(i)
@@ -609,7 +618,7 @@ class ModelTeam:
                         final_state = agent.snapshot()
                         if final_state.get('workspace_deviation'):
                             state = final_state
-                            exc = ValueError('偵測到疑似工作目錄切換；請人工核對工作範圍及成果。')
+                            exc = ValueError('偵測到疑似工作範圍偏移，告警保存及程序停止均未確認；請立即人工檢查。' if state.get('workspace_alert_error') and getattr(agent, 'cleanup_failed', False) else '偵測到疑似工作範圍偏移，但無法保存告警；請立即人工檢查程序與成果。' if state.get('workspace_alert_error') else '偵測到疑似工作範圍偏移，且程序停止或停止紀錄未確認；請立即人工檢查。' if stop_unconfirmed else '偵測到疑似工作範圍偏移；請人工核對工作範圍及成果。')
                     with self.lock:
                         row = self.assignments[i]
                         if self.cancelled.is_set(): return

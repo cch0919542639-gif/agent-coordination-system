@@ -18,6 +18,7 @@ let agentPromptSent = {}, directCatalogGeneration = 0, directRenderedInstance = 
 let teamRows = [], teamBusy = false, credentialBusy = false, teamActionError = '', teamResultsSignature = '', teamActionGeneration = 0, teamWorkspace = null;
 let teamPendingUpdate = null;
 let teamHistoryGeneration = 0;
+let alertGeneration = 0;
 let teamResumeSource = null, teamResumeRequest = null;
 let timer = null, pending = null, generation = 0, plan = null, actionBusy = false, revision = 0, authGeneration = 0;
 const staleWorkspaceMessage = '專案版本已改變；請重新確認來源專案及版本。';
@@ -74,6 +75,36 @@ function signedOut() {
   clearPlan(); $('console').hidden = true; $('login').hidden = false; $('token').value = '';
   $('action-result').textContent = ''; $('action-result').hidden = true; $('confirm').hidden = true;
   $('content').replaceChildren(); eventRows = []; cursor = 0; $('username').focus();
+  alertGeneration++; $('workspace-alerts').replaceChildren(); $('workspace-alerts').hidden = true;
+}
+async function refreshWorkspaceAlerts() {
+  const current = session;
+  if (!current || current.role !== 'administrator') return;
+  const version = ++alertGeneration;
+  const box = $('workspace-alerts');
+  try {
+    const data = await api('/api/workspace-alerts');
+    if (session !== current || version !== alertGeneration) return;
+    const pendingAlerts = data.alerts.filter(item => item.acknowledged_stop !== item.stop);
+    box.replaceChildren(); box.hidden = !pendingAlerts.length && !data.truncated;
+    if (box.hidden) return;
+    box.append(node('h2', '工作範圍異常待確認'), node('p', '請檢查成果與程序；確認僅記錄已檢視，不會恢復工作或表示安全。'));
+    if (data.truncated) box.append(node('p', '僅顯示最近 100 筆，請檢查歷史紀錄。'));
+    for (const alert of pendingAlerts) {
+      const row = node('div');
+      row.append(node('p', `團隊 ${alert.team} · 工作者 ${alert.worker + 1} · ${alert.created} · 停止：${{pending:'尚未確認',confirmed:'已確認',unconfirmed:'未確認'}[alert.stop] || '未知'}`));
+      const button = node('button', '確認已檢視', 'secondary');
+      button.addEventListener('click', async () => {
+        if (!window.confirm('確認已檢視這項異常？此動作不代表問題已解決。')) return;
+        button.disabled = true;
+        try { await api('/api/workspace-alerts/ack', {id: alert.id, stop: alert.stop}); if (session === current) await refreshWorkspaceAlerts(); }
+        catch (_) { if (session === current) { box.append(node('p', '確認未完成，請重新整理並核對狀態。', 'error')); button.disabled = false; } }
+      });
+      row.append(button); box.append(row);
+    }
+  } catch (_) {
+    if (session === current && version === alertGeneration) { box.hidden = false; box.replaceChildren(node('p', '無法讀取工作範圍告警；請檢查私人儲存狀態。', 'error')); }
+  }
 }
 function signedIn(data) {
   authGeneration++; session = data; $('login').hidden = true; $('console').hidden = false;
@@ -193,7 +224,7 @@ async function refresh() {
   $('previous').disabled = true; $('next').disabled = true;
   try {
     const data = await api(view === 'agents' ? '/api/agents' : `/api/view?name=${view}&offset=${offset}&after=${cursor}&limit=50`, undefined, controller.signal);
-    if (current === generation && session) { showError(''); if (view === 'agents') renderAgents(data); else render(data); }
+    if (current === generation && session) { showError(''); if (view === 'agents') renderAgents(data); else render(data); if (session.role === 'administrator') refreshWorkspaceAlerts(); }
   } catch (error) { if (error.name !== 'AbortError' && current === generation && session) { showError(error.message); $('connection').textContent = '更新失敗 · 保留上次資料'; } }
   finally { if (pending === controller) { pending = null; $('refresh').disabled = false; $('previous').disabled = false; $('next').disabled = false; schedule(); } }
 }
@@ -418,7 +449,7 @@ function renderTeam(team) {
       box.append(node('p', `自動改派${status ? '：' + status : ''}${recovery.worker ? ' · 工作者 ' + recovery.worker : ''}${recovery.reason ? ' · ' + recovery.reason : ''}${recovery.error ? ' · ' + recovery.error : ''}`));
       if (recovery.original_result) box.append(node('p','原工作者部分回報：'), node('pre',recovery.original_result));
     }
-    if (row.workspace) box.append(node('p', row.workspace_scope === 'deviation_detected' ? '偵測到疑似工作目錄切換；請人工檢查所有成果。' : '工作範圍未經驗證；以下清單僅包含指定工作目錄，無法確認其他路徑。'));
+    if (row.workspace) box.append(node('p', row.workspace_scope === 'deviation_detected' ? '偵測到疑似工作範圍偏移，請立即人工檢查所有成果及程序停止狀態。' : '工作範圍未經驗證；以下清單僅包含指定工作目錄，無法確認其他路徑。'));
     if (row.workspace) {
       const state = row.workspace_snapshot || 'stale_or_unknown';
       const active = ['starting','pending','running'].includes(row.phase) || ['starting','planning','running','stopping','cleaning','cleanup_failed'].includes(team.phase);

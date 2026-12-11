@@ -225,7 +225,7 @@ def test_repeated_concurrent_stop_during_provision_records_cleanup_once(system, 
             assert expected_revision == (len(saved) or None)
             saved.append(copy.deepcopy(record))
     class Agent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False): self.kind = kind
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None): self.kind = kind
         def close(self): closed.append(self.kind)
     def slow_provision(manager, base, identifier, ref='HEAD'):
         entered.set(); assert release.wait(10)

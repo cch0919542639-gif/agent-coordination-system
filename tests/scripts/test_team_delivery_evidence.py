@@ -107,7 +107,7 @@ def test_stop_cleanup_failure_cannot_be_overwritten_by_old_collection(console, m
     first_started, release = threading.Event(), threading.Event()
     calls = []
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.phase = 'ready'; self.error = None; self.response = ''
             self.model = 'plan' if kind == 'direct' else 'opencode/fixture'
         def snapshot(self):

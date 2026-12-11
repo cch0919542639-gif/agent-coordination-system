@@ -25,7 +25,7 @@ def test_stop_marks_awaiting_cancel_as_unconfirmed():
 def test_failed_updated_native_turn_keeps_both_partial_responses(console, monkeypatch):
     started = threading.Event()
     class FakeAgent:
-        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False):
+        def __init__(self, kind, cwd, direct_config=None, workspace_guard=False, workspace_alert_handler=None):
             self.kind = kind; self.phase = 'ready'; self.error = None; self.response = ''
             self.model = 'plan' if kind == 'direct' else 'native'; self.cancel_status = None; self.cancel_turn = None
         def snapshot(self):
